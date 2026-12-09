@@ -7,7 +7,7 @@ const CALL_KIND: u8 = 1;
 
 pub type Invoker = unsafe extern "C" fn(*const u8, usize) -> c_int;
 
-static INVOKER: crate::wire::abi::Callback = crate::wire::abi::Callback::new();
+static INVOKER: crate::abi::Callback = crate::abi::Callback::new();
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostValue {

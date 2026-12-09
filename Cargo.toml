@@ -4,6 +4,7 @@ members = [
 	"packages/core",
 	"packages/support",
 	"packages/types",
+	"packages/wire",
 	"packages/tools",
 	"packages/ios",
 	"packages/ios/groups",

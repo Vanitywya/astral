@@ -49,15 +49,11 @@ ureq = { version = "3", default-features = false, features = ["rustls"], optiona
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 astral-support = { path = "../support" }
 astral-types = { path = "../types" }
+astral-wire = { path = "../wire" }
 
 [[test]]
 name = "core"
 path = "tests/main.rs"
-
-[[bench]]
-name = "rewrite"
-path = "benches/rewrite.rs"
-harness = false
 
 [[bench]]
 name = "gateway"

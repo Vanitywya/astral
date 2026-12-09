@@ -1,6 +1,6 @@
 use super::fast_map::{HashMap, HashSet};
 use super::tag::{Op, Tag};
-use crate::lua::enums::{BubbleGrouping, ReplyPlacement, TimePlacement};
+use astral_types::enums::{BubbleGrouping, ReplyPlacement, TimePlacement};
 use core::ffi::{c_char, c_int};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -1342,7 +1342,7 @@ fn is_sticker_node(batch: &Batch, span: &Span) -> bool {
     } else {
         return false;
     };
-    find_string(batch.bytes, span, source).is_some_and(|url| crate::support::bytes::contains(url, b"/stickers/"))
+    find_string(batch.bytes, span, source).is_some_and(|url| astral_support::bytes::contains(url, b"/stickers/"))
 }
 
 fn sticker_bubble_block(batch: &Batch, links: &HashMap<i32, i32>, id: i32) -> Option<i32> {
@@ -3299,7 +3299,7 @@ fn encoded_icon(path: &[u8]) -> Option<Vec<u8>> {
     if data.is_empty() || data.len() > MAX_ICON_FILE_BYTES {
         return None;
     }
-    let webp = crate::support::bytes::contains(path, b".webp");
+    let webp = astral_support::bytes::contains(path, b".webp");
     let mut uri = if webp {
         b"data:image/webp;base64,".to_vec()
     } else {
@@ -3309,7 +3309,7 @@ fn encoded_icon(path: &[u8]) -> Option<Vec<u8>> {
     Some(uri)
 }
 
-pub(crate) fn icon_uri(icon: &[u8]) -> Option<Vec<u8>> {
+pub fn icon_uri(icon: &[u8]) -> Option<Vec<u8>> {
     let Some(path) = icon.strip_prefix(b"file://") else {
         return Some(icon.to_vec());
     };
@@ -3948,11 +3948,11 @@ mod tests {
         let long = [b'x' as core::ffi::c_char; 32];
         assert!(super::joined_text("OPé".as_bytes(), &long).len() <= 31);
     }
-    use crate::lua::enums::ReplyPlacement;
-    use crate::wire::fast_map::HashMap;
-    use crate::wire::format::{MAX_SPANS, Span, wire_scan};
-    use crate::wire::out::Out;
-    use crate::wire::properties;
+    use crate::fast_map::HashMap;
+    use crate::format::{MAX_SPANS, Span, wire_scan};
+    use crate::out::Out;
+    use crate::properties;
+    use astral_types::enums::ReplyPlacement;
 
     fn sticker_batch(media_container: bool) -> (Vec<u8>, Vec<Span>) {
         let properties = properties::current();
@@ -4297,13 +4297,7 @@ mod tests {
         assert_eq!(unsafe { wire_scan(bytes.as_ptr(), bytes.len(), spans.as_mut_ptr(), &mut count) }, 0);
         let mut expanded_length = 0;
         let expanded = unsafe {
-            crate::wire::children::wire_expand_child_edits(
-                bytes.as_ptr(),
-                bytes.len(),
-                spans.as_mut_ptr(),
-                &mut count,
-                &mut expanded_length,
-            )
+            crate::children::wire_expand_child_edits(bytes.as_ptr(), bytes.len(), spans.as_mut_ptr(), &mut count, &mut expanded_length)
         };
         assert!(expanded.is_null());
         let stale = Block {
@@ -4417,7 +4411,7 @@ mod tests {
         let cleared = output_spans[..output_count]
             .iter()
             .rev()
-            .find(|span| span.op == crate::wire::tag::Op::Update && span.id == 2)
+            .find(|span| span.op == crate::tag::Op::Update && span.id == 2)
             .expect("block update");
         assert!(super::has_property(&output, cleared, properties.background));
         assert!(!super::has_property(&output, cleared, properties.padding));
