@@ -146,6 +146,10 @@ dependencies = [
 name = "astral-core"
 version = "0.11.0"
 dependencies = [
+ "astral-diagnostics",
+ "astral-discord",
+ "astral-graphics",
+ "astral-network",
  "astral-support",
  "astral-types",
  "divan",
@@ -153,22 +157,56 @@ dependencies = [
  "flate2",
  "image",
  "libc",
- "plist",
  "regex-lite",
  "resvg",
  "semver",
  "serde",
  "serde_json",
  "sonic-rs",
- "syntect",
  "toml",
  "ttf-parser",
- "two-face",
  "unicode-segmentation",
- "ureq 3.5.2",
  "workspace-hack",
  "zip",
- "zstd",
+]
+
+[[package]]
+name = "astral-diagnostics"
+version = "0.11.0"
+dependencies = [
+ "astral-support",
+ "libc",
+ "plist",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "toml",
+ "workspace-hack",
+]
+
+[[package]]
+name = "astral-discord"
+version = "0.11.0"
+dependencies = [
+ "astral-support",
+ "serde_json",
+ "toml",
+ "workspace-hack",
+]
+
+[[package]]
+name = "astral-graphics"
+version = "0.11.0"
+dependencies = [
+ "astral-support",
+ "astral-types",
+ "image",
+ "resvg",
+ "serde_json",
+ "syntect",
+ "ttf-parser",
+ "two-face",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -207,6 +245,19 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "astral-network"
+version = "0.11.0"
+dependencies = [
+ "astral-support",
+ "astral-types",
+ "libc",
+ "serde_json",
+ "ureq 3.5.2",
+ "workspace-hack",
+ "zstd",
 ]
 
 [[package]]
