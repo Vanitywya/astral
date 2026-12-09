@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::framing::{frame, read_message};
-use crate::sdk_files::FILES;
+use astral_tools_support::sdk_files::FILES;
 
 const SDK_FILE: &str = "library/astral.lua";
 const CHUNK: &[u8] = b"main.lua";
@@ -299,6 +299,7 @@ struct Server {
     documents: BTreeMap<String, String>,
     entries: BTreeMap<String, ApiEntry>,
     lint_entries: ApiEntries,
+    version: &'static str,
 }
 
 fn send(output: &mut impl Write, message: &Value) {
@@ -318,6 +319,7 @@ impl Server {
             documents: BTreeMap::new(),
             entries,
             lint_entries,
+            version: "",
         }
     }
 
@@ -389,7 +391,7 @@ impl Server {
         json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": lines, "character": 0 } }, "newText": formatted }])
     }
 
-    fn capabilities() -> Value {
+    fn capabilities(&self) -> Value {
         json!({
             "capabilities": {
                 "textDocumentSync": FULL_SYNC,
@@ -397,7 +399,7 @@ impl Server {
                 "hoverProvider": true,
                 "documentFormattingProvider": true,
             },
-            "serverInfo": { "name": "astral", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "astral", "version": self.version },
         })
     }
 
@@ -409,7 +411,7 @@ impl Server {
             .unwrap_or_default()
             .to_owned();
         let result = match method {
-            "initialize" => Some(Self::capabilities()),
+            "initialize" => Some(self.capabilities()),
             "shutdown" => Some(Value::Null),
             "exit" => return false,
             "textDocument/didOpen" => {
@@ -461,8 +463,11 @@ impl Server {
     }
 }
 
-fn serve() -> Result<(), String> {
-    let mut server = Server::new();
+fn serve(version: &'static str) -> Result<(), String> {
+    let mut server = Server {
+        version,
+        ..Server::new()
+    };
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut output = std::io::stdout().lock();
     while let Some(message) = read_message(&mut input) {
@@ -477,7 +482,7 @@ fn file_problems(files: &[String]) -> Result<Vec<(String, Problem)>, String> {
     let server = Server::new();
     let mut found = Vec::new();
     for file in files {
-        let path = crate::repo::path(&[file.as_str()]);
+        let path = astral_tools_support::repo::path(&[file.as_str()]);
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("Failed to read {file}: {error}"))?;
         found.extend(
@@ -516,9 +521,9 @@ pub fn check_files(files: &[String]) -> Result<(), String> {
     failures(&found)
 }
 
-pub fn run(arguments: &[String]) -> Result<(), String> {
+pub fn run(arguments: &[String], version: &'static str) -> Result<(), String> {
     match arguments.first().map(String::as_str) {
-        None => serve(),
+        None => serve(version),
         Some("--check") if arguments.len() > 1 => check_files(&arguments[1..]),
         _ => Err(USAGE.into()),
     }

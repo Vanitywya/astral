@@ -196,6 +196,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "astral-editor"
+version = "0.1.0"
+dependencies = [
+ "astral-core",
+ "astral-devices",
+ "astral-lint",
+ "astral-release",
+ "astral-tools-support",
+ "regex",
+ "serde_json",
+ "workspace-hack",
+]
+
+[[package]]
 name = "astral-groups"
 version = "0.4.0"
 dependencies = [
@@ -276,6 +290,7 @@ version = "0.11.0"
 dependencies = [
  "astral-core",
  "astral-devices",
+ "astral-editor",
  "astral-lint",
  "astral-packaging",
  "astral-release",
@@ -289,7 +304,6 @@ dependencies = [
  "resvg",
  "serde",
  "serde_json",
- "sha1 0.10.7",
  "sha2 0.10.9",
  "toml",
  "ttf-parser",
