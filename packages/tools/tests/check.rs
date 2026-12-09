@@ -14,9 +14,12 @@ fn picks_affected_steps() {
     for (path, want) in [
         (
             "packages/lua/src/host/mod.rs",
-            "rust,rust magic numbers,lua tests",
+            "rust,rust magic numbers,rust padding lines,lua tests",
         ),
-        ("packages/tools/cli/check.rs", "rust,rust magic numbers"),
+        (
+            "packages/tools/cli/check.rs",
+            "rust,rust magic numbers,rust padding lines",
+        ),
         ("packages/ios/sources/Themes.mm", "objc boolean boxing"),
         ("README.md", ""),
     ] {
