@@ -32,6 +32,7 @@ mod theme;
 mod theme_import;
 pub mod toasts;
 pub mod web_auth;
+mod wire_runtime;
 
 use core::ffi::c_char;
 use std::ffi::CString;
@@ -200,6 +201,7 @@ pub fn prepare(launch: Launch) -> &'static App {
         return current;
     }
     let _span = trace::span("prepare");
+    wire_runtime::install();
     install_category();
     let state = launch.state_directory.clone();
     let environment = launch_environment(&launch);
@@ -386,17 +388,7 @@ fn identifier_of(node: i32) -> Option<String> {
     Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
 }
 
-static LAST_PRESS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-pub fn last_press() -> Option<String> {
-    LAST_PRESS.lock().ok()?.clone()
-}
-
-pub fn remember_press(identifier: &str) {
-    if let Ok(mut last) = LAST_PRESS.lock() {
-        *last = Some(identifier.to_owned());
-    }
-}
+pub use crate::wire::ids::{last_press, remember_press};
 
 pub fn press(node: i32) -> Option<pressable::Pressable> {
     let identifier = identifier_of(node)?;
