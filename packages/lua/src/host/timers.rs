@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, Once};
 use std::time::{Duration, Instant};
 
-use crate::api as lua;
+use crate::handle::Lua;
 use crate::host;
 
 struct Queue {
@@ -99,17 +99,21 @@ fn fire(identifier: u64) {
             return;
         }
 
-        let state = unsafe { (*plugin).state() };
-        let top = unsafe { lua::lua_gettop(state) };
-        unsafe { host::push_callback(plugin, timer.reference, timer.interval == 0) };
+        let mut lua = unsafe { Lua::from_raw((*plugin).state()) };
+        let top = lua.top();
+        lua.push_reference(timer.reference);
+
+        if timer.interval == 0 {
+            lua.release(timer.reference);
+        }
 
         if !host::call(plugin, 0, 0, "timer") {
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
             host::fail_and_stop(plugin);
             return;
         }
 
-        unsafe { lua::lua_settop(state, top) };
+        lua.set_top(top);
 
         if timer.interval != 0 && unsafe { (*plugin).timers.contains_key(&identifier) } {
             schedule(identifier, timer.interval);
