@@ -143,6 +143,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "astral-checks"
+version = "0.1.0"
+dependencies = [
+ "astral-core",
+ "astral-devices",
+ "astral-editor",
+ "astral-lint",
+ "astral-packaging",
+ "astral-release",
+ "astral-tools-support",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml",
+ "ureq 2.12.1",
+ "workspace-hack",
+]
+
+[[package]]
 name = "astral-core"
 version = "0.11.0"
 dependencies = [
@@ -169,6 +189,43 @@ dependencies = [
  "workspace-hack",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "astral-devices"
+version = "0.1.0"
+dependencies = [
+ "adb_client",
+ "astral-core",
+ "astral-packaging",
+ "astral-release",
+ "astral-tools-support",
+ "base64 0.22.1",
+ "plist",
+ "ratatui",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "tungstenite",
+ "ureq 2.12.1",
+ "workspace-hack",
+ "zip",
+]
+
+[[package]]
+name = "astral-editor"
+version = "0.1.0"
+dependencies = [
+ "astral-core",
+ "astral-devices",
+ "astral-lint",
+ "astral-release",
+ "astral-tools-support",
+ "regex",
+ "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -210,6 +267,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "astral-packaging"
+version = "0.1.0"
+dependencies = [
+ "astral-core",
+ "astral-tools-support",
+ "base64 0.22.1",
+ "flate2",
+ "plist",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "toml",
+ "workspace-hack",
+ "zip",
+]
+
+[[package]]
+name = "astral-release"
+version = "0.1.0"
+dependencies = [
+ "astral-core",
+ "astral-packaging",
+ "astral-tools-support",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "flate2",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml",
+ "workspace-hack",
+]
+
+[[package]]
+name = "astral-render"
+version = "0.1.0"
+dependencies = [
+ "astral-core",
+ "astral-tools-support",
+ "resvg",
+ "serde_json",
+ "toml",
+ "ttf-parser",
+ "ureq 2.12.1",
+ "workspace-hack",
+]
+
+[[package]]
 name = "astral-support"
 version = "0.11.0"
 dependencies = [
@@ -228,26 +336,36 @@ dependencies = [
 name = "astral-tools"
 version = "0.11.0"
 dependencies = [
- "adb_client",
+ "astral-checks",
  "astral-core",
+ "astral-devices",
+ "astral-editor",
  "astral-lint",
+ "astral-packaging",
+ "astral-release",
+ "astral-render",
+ "astral-tools-support",
  "base64 0.22.1",
  "ed25519-dalek",
  "flate2",
- "glob",
  "plist",
  "ratatui",
  "regex",
  "resvg",
- "ring",
  "serde",
  "serde_json",
- "sha1 0.10.7",
  "sha2 0.10.9",
  "toml",
- "ttf-parser",
- "tungstenite",
  "ureq 2.12.1",
+ "workspace-hack",
+ "zip",
+]
+
+[[package]]
+name = "astral-tools-support"
+version = "0.1.0"
+dependencies = [
+ "glob",
  "workspace-hack",
  "zip",
 ]
