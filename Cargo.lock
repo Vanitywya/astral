@@ -143,6 +143,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "astral-checks"
+version = "0.1.0"
+dependencies = [
+ "astral-core",
+ "astral-devices",
+ "astral-editor",
+ "astral-lint",
+ "astral-packaging",
+ "astral-release",
+ "astral-tools-support",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml",
+ "ureq 2.12.1",
+ "workspace-hack",
+]
+
+[[package]]
 name = "astral-core"
 version = "0.11.0"
 dependencies = [
@@ -302,6 +322,7 @@ dependencies = [
 name = "astral-tools"
 version = "0.11.0"
 dependencies = [
+ "astral-checks",
  "astral-core",
  "astral-devices",
  "astral-editor",

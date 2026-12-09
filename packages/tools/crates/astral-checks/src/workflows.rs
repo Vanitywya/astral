@@ -1,4 +1,4 @@
-use crate::repo::{self, strings};
+use astral_tools_support::repo::{self, strings};
 
 pub fn is_workflow_yaml(path: &str) -> bool {
     let extension = repo::extension(path);

@@ -1,12 +1,6 @@
 use workspace_hack as _;
 
-pub mod addon_manifests;
-pub mod api_diff;
-pub mod api_floor;
 pub mod author;
-pub mod bench_lua;
-pub mod changes;
-pub mod check;
 pub mod create;
 pub mod discord_types;
 pub mod doctor;
@@ -14,27 +8,16 @@ pub mod editor;
 pub mod fingerprint;
 pub mod fuzz;
 pub mod i18n;
-pub mod jni_bindings;
-pub mod lint;
-pub mod lua_casing;
-pub mod lua_enums;
-pub mod lua_icons;
-pub mod lua_keywords;
-pub mod lua_permissions;
 pub mod mcp;
-pub mod objc_boxing;
 pub mod palette;
-pub mod playground;
-pub mod plugin_tests;
-pub mod pluto;
-pub mod rust_magic;
-pub mod settings_schema;
-pub mod stand_in;
-pub mod test;
 pub mod toml_get;
 pub mod watch;
 pub mod worker;
-pub mod workflows;
+pub use astral_checks::{
+    addon_manifests, api_diff, api_floor, bench_lua, changes, check, jni_bindings, lint,
+    lua_casing, lua_enums, lua_icons, lua_keywords, lua_permissions, objc_boxing, playground,
+    plugin_tests, pluto, rust_magic, settings_schema, stand_in, test, workflows,
+};
 pub use astral_devices::{
     adb, android, android_compat, android_module, avd, dev, dev_tui, device, ios_package, ios_sdk,
     ios_toolchain, ipa, ipa_groups, pgo, sideload, stage, vphone, vphone_client, vphone_deploy,

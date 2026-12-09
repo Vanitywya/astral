@@ -23,6 +23,7 @@ name = "astral-dev"
 path = "cli/author_main.rs"
 
 [dependencies]
+astral-checks = { path = "crates/astral-checks" }
 astral-render = { path = "crates/astral-render" }
 astral-editor = { path = "crates/astral-editor" }
 astral-devices = { path = "crates/astral-devices" }

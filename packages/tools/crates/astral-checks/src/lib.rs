@@ -1,0 +1,24 @@
+use workspace_hack as _;
+
+pub mod addon_manifests;
+pub mod api_diff;
+pub mod api_floor;
+pub mod bench_lua;
+pub mod changes;
+pub mod check;
+pub mod jni_bindings;
+pub mod lint;
+pub mod lua_casing;
+pub mod lua_enums;
+pub mod lua_icons;
+pub mod lua_keywords;
+pub mod lua_permissions;
+pub mod objc_boxing;
+pub mod playground;
+pub mod plugin_tests;
+pub mod pluto;
+pub mod rust_magic;
+pub mod settings_schema;
+pub mod stand_in;
+pub mod test;
+pub mod workflows;

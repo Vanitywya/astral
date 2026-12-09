@@ -1,5 +1,5 @@
-use crate::flags::Flags;
-use crate::repo;
+use astral_tools_support::flags::Flags;
+use astral_tools_support::repo;
 
 const NATIVE_SOURCES: &str = "packages/android/native/src";
 const NATIVE_JAVA: &str = "packages/android/module/src/main/java/app/astral/android/Native.java";

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
 	"packages/core",
 	"packages/tools",
+	"packages/tools/crates/astral-checks",
 	"packages/tools/crates/astral-devices",
 	"packages/tools/crates/astral-editor",
 	"packages/tools/crates/astral-packaging",
