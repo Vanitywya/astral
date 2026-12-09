@@ -35,7 +35,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde_json::{Value, json};
 
 use crate::api::{self as lua, LuaState, NOREF};
-use crate::json::push_json;
+use crate::handle::Lua;
 use crate::plugins::package::{self as plugin_package, Limits, Package};
 use crate::sandbox::{Sandbox, astral_lua_sandbox_free, astral_lua_sandbox_new};
 use crate::support::settings_store::{AstralSettingsHandle, Store};
@@ -350,6 +350,14 @@ impl Plugin {
     pub fn state(&self) -> *mut LuaState {
         self.state
             .map_or(core::ptr::null_mut(), core::ptr::NonNull::as_ptr)
+    }
+
+    /// The plugin's Lua state, while it has one.
+    pub fn lua(&self) -> Option<Lua> {
+        // SAFETY: `state` is set from the plugin's sandbox when it starts and cleared before the
+        // sandbox is freed, so a present state is live, and callers drop the handle within the call.
+        self.state
+            .map(|state| unsafe { Lua::from_raw(state.as_ptr()) })
     }
 
     pub fn running(&self) -> bool {
@@ -728,52 +736,47 @@ pub fn trace_running() {
     };
 }
 
-fn release_all(state: *mut LuaState, references: impl IntoIterator<Item = c_int>) {
+fn release_all(lua: Option<&mut Lua>, references: impl IntoIterator<Item = c_int>) {
+    let Some(lua) = lua else { return };
+
     for reference in references {
-        unsafe { lua::release(state, reference) };
+        lua.release(reference);
     }
 }
 
 pub(crate) fn stop_plugin(plugin: *mut Plugin) {
     PLUGIN_GENERATION.fetch_add(1, Ordering::Relaxed);
-    let state = unsafe { (*plugin).state() };
+    let mut lua = unsafe { (*plugin).lua() };
 
-    if !state.is_null() {
-        let top = unsafe { lua::lua_gettop(state) };
+    if let Some(lua) = &mut lua {
+        let top = lua.top();
+        lua.get_global(c"astral");
 
-        unsafe {
-            lua::lua_getglobal(state, c"astral".as_ptr());
-        }
+        if lua.is_table(-1) {
+            lua.get_field(-1, "on_stop");
 
-        if unsafe { lua::is_table(state, -1) } {
-            unsafe { lua::get_field(state, -1, "on_stop") };
-
-            if unsafe { lua::is_function(state, -1) } {
-                unsafe {
-                    lua::lua_pushnil(state);
-                    lua::set_field(state, -3, "on_stop");
-                }
-
+            if lua.is_function(-1) {
+                lua.push_nil();
+                lua.set_field(-3, "on_stop");
                 call(plugin, 0, 0, "on_stop");
             }
         }
 
-        unsafe { lua::lua_settop(state, top) };
+        lua.set_top(top);
     }
 
     let plugin_ref = unsafe { &mut *plugin };
-    let state = plugin_ref.state();
     let timers = core::mem::take(&mut plugin_ref.timers);
-    release_all(state, timers.values().map(|timer| timer.reference));
+    release_all(lua.as_mut(), timers.values().map(|timer| timer.reference));
 
     for (request, reference) in core::mem::take(&mut plugin_ref.network_requests) {
         platform("cancelNetworkRequest", &json!([request]));
-        unsafe { lua::release(state, reference) };
+        release_all(lua.as_mut(), [reference]);
     }
 
     for (sheet, reference) in core::mem::take(&mut plugin_ref.sheets) {
         platform("closeSheet", &json!([sheet]));
-        unsafe { lua::release(state, reference) };
+        release_all(lua.as_mut(), [reference]);
     }
 
     if crate::discord::settings_override::clear_plugin(plugin_ref.identifier()) {
@@ -782,85 +785,91 @@ pub(crate) fn stop_plugin(plugin: *mut Plugin) {
 
     for (toast, reference) in core::mem::take(&mut plugin_ref.toasts) {
         platform("closeToast", &json!([toast]));
-        unsafe { lua::release(state, reference) };
+        release_all(lua.as_mut(), [reference]);
     }
 
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.confirm_requests).into_values(),
     );
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.date_requests).into_values(),
     );
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.edit_requests).into_values(),
     );
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.file_shares).into_values(),
     );
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.image_conversions).into_values(),
     );
 
     for (request, reference) in core::mem::take(&mut plugin_ref.web_auth_requests) {
         platform("cancelWebAuth", &json!([request]));
-        unsafe { lua::release(state, reference) };
+        release_all(lua.as_mut(), [reference]);
     }
 
     for (request, reference) in core::mem::take(&mut plugin_ref.file_picks) {
         platform("cancelFilePick", &json!([request]));
-        unsafe { lua::release(state, reference) };
+        release_all(lua.as_mut(), [reference]);
     }
 
     crate::host::http::release_hooks(plugin);
     let plugin_ref = unsafe { &mut *plugin };
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.image_rewriters)
             .into_iter()
             .map(|(_, reference)| reference),
     );
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.commands)
             .into_iter()
             .map(|command| command.reference),
     );
     plugin_ref.web_scripts.clear();
-    release_all(state, core::mem::take(&mut plugin_ref.text_transforms));
     release_all(
-        state,
+        lua.as_mut(),
+        core::mem::take(&mut plugin_ref.text_transforms),
+    );
+    release_all(
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.event_callbacks)
             .into_values()
             .map(|callback| callback.reference),
     );
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.bus_subscriptions)
             .into_values()
             .map(|subscription| subscription.reference),
     );
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.message_actions)
             .into_iter()
             .map(|action| action.reference),
     );
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.menu_actions)
             .into_iter()
             .map(|action| action.reference),
     );
     release_all(
-        state,
+        lua.as_mut(),
         core::mem::take(&mut plugin_ref.outgoing_message_transforms),
     );
-    release_all(state, core::mem::take(&mut plugin_ref.media_save_handlers));
+    release_all(
+        lua.as_mut(),
+        core::mem::take(&mut plugin_ref.media_save_handlers),
+    );
 
     if let Some(sandbox) = plugin_ref.sandbox.take() {
         unsafe { astral_lua_sandbox_free(sandbox.as_ptr()) };
@@ -1126,16 +1135,16 @@ fn apply_settings_schema(plugin: *mut Plugin) -> bool {
         return true;
     };
 
-    let state = unsafe { (*plugin).state() };
+    let Some(mut lua) = (unsafe { (*plugin).lua() }) else {
+        return false;
+    };
 
-    unsafe {
-        lua::lua_getglobal(state, c"astral".as_ptr());
-        lua::get_field(state, -1, "settings");
-        lua::get_field(state, -1, "apply_schema");
-        lua::insert(state, -3);
-        lua::pop(state, 2);
-        crate::json::push_json(state, &schema, 0);
-    }
+    lua.get_global(c"astral");
+    lua.get_field(-1, "settings");
+    lua.get_field(-1, "apply_schema");
+    lua.insert(-3);
+    lua.pop(2);
+    lua.push_json(&schema, 0);
 
     call(plugin, 1, 0, "settings schema")
 }
@@ -1621,25 +1630,37 @@ pub fn take_callback(
     None
 }
 
-pub unsafe fn push_callback(plugin: *mut Plugin, reference: c_int, release: bool) -> *mut LuaState {
-    let state = unsafe { (*plugin).state() };
+fn push_reference(lua: &mut Lua, reference: c_int, release: bool) {
+    lua.push_reference(reference);
 
-    unsafe {
-        lua::push_reference(state, reference);
-
-        if release {
-            lua::release(state, reference);
-        }
+    if release {
+        lua.release(reference);
     }
-
-    state
 }
 
-pub unsafe fn push_optional(state: *mut LuaState, value: Option<&str>) {
-    match value {
-        Some(value) => unsafe { lua::push_str(state, value) },
-        None => unsafe { lua::lua_pushnil(state) },
+pub unsafe fn push_callback(plugin: *mut Plugin, reference: c_int, release: bool) -> *mut LuaState {
+    let plugin = unsafe { &*plugin };
+
+    if let Some(mut lua) = plugin.lua() {
+        push_reference(&mut lua, reference, release);
     }
+
+    plugin.state()
+}
+
+/// The running plugin's state with the callback at `reference` pushed, released from the registry
+/// when `release` is set; `None`, touching nothing, when the plugin is not running.
+fn running_callback(plugin: *mut Plugin, reference: c_int, release: bool) -> Option<Lua> {
+    let plugin = unsafe { &*plugin };
+
+    if !plugin.running() {
+        return None;
+    }
+
+    let mut lua = plugin.lua()?;
+    push_reference(&mut lua, reference, release);
+
+    Some(lua)
 }
 
 fn header_name_safe(name: &str) -> bool {
@@ -1748,11 +1769,13 @@ pub fn complete_network_request(request: u64, result: &Value) {
         response["error"] = json!("response body exceeds 1 MiB");
     }
 
-    let state = unsafe { push_callback(plugin, reference, true) };
+    let Some(mut lua) = running_callback(plugin, reference, true) else {
+        return;
+    };
 
-    if !unsafe { crate::json::push_json_protected(state, &response, 0) } {
+    if !lua.push_json_protected(&response, 0) {
         let refused = json!({ "ok": false, "status": 0, "error": "response does not fit in the plugin's memory" });
-        unsafe { push_json(state, &refused, 0) };
+        lua.push_json(&refused, 0);
     }
 
     call_or_stop(plugin, 1, 0, "network callback");
@@ -1777,16 +1800,12 @@ pub fn sheet_event(sheet: u64, action: &str, value: &str, closed: bool) {
         return;
     };
 
-    if !unsafe { (*plugin).running() } {
+    let Some(mut lua) = running_callback(plugin, reference, closed) else {
         return;
-    }
+    };
 
-    let state = unsafe { push_callback(plugin, reference, closed) };
-
-    unsafe {
-        lua::push_str(state, if closed { "closed" } else { action });
-        lua::push_str(state, value);
-    }
+    lua.push_str(if closed { "closed" } else { action });
+    lua.push_str(value);
 
     call_or_stop(plugin, 2, 0, "sheet");
 }
@@ -1800,12 +1819,11 @@ pub fn complete_confirm(request: u64, accepted: bool) {
         return;
     };
 
-    if !unsafe { (*plugin).running() } {
+    let Some(mut lua) = running_callback(plugin, reference, true) else {
         return;
-    }
+    };
 
-    let state = unsafe { push_callback(plugin, reference, true) };
-    unsafe { lua::lua_pushboolean(state, c_int::from(accepted)) };
+    lua.push_bool(accepted);
     call_or_stop(plugin, 1, 0, "confirm");
 }
 
@@ -1817,15 +1835,13 @@ pub fn complete_date(request: u64, picked: Option<i64>) {
         return;
     };
 
-    if !unsafe { (*plugin).running() } {
+    let Some(mut lua) = running_callback(plugin, reference, true) else {
         return;
-    }
-
-    let state = unsafe { push_callback(plugin, reference, true) };
+    };
 
     match picked {
-        Some(milliseconds) => unsafe { lua::lua_pushinteger(state, milliseconds) },
-        None => unsafe { lua::lua_pushnil(state) },
+        Some(milliseconds) => lua.push_integer(milliseconds),
+        None => lua.push_nil(),
     }
 
     call_or_stop(plugin, 1, 0, "date picker");
@@ -1839,12 +1855,11 @@ pub fn complete_media_edit(request: u64, saved: bool) {
         return;
     };
 
-    if !unsafe { (*plugin).running() } {
+    let Some(mut lua) = running_callback(plugin, reference, true) else {
         return;
-    }
+    };
 
-    let state = unsafe { push_callback(plugin, reference, true) };
-    unsafe { lua::lua_pushboolean(state, c_int::from(saved)) };
+    lua.push_bool(saved);
     call_or_stop(plugin, 1, 0, "media edit");
 }
 
@@ -1876,17 +1891,13 @@ pub fn complete_web_auth(
         return;
     };
 
-    if !unsafe { (*plugin).running() } {
+    let Some(mut lua) = running_callback(plugin, reference, true) else {
         return;
-    }
+    };
 
-    let state = unsafe { push_callback(plugin, reference, true) };
-
-    unsafe {
-        push_optional(state, url.as_deref());
-        push_optional(state, cookies.as_deref());
-        push_optional(state, error.as_deref());
-    }
+    lua.push_optional(url.as_deref());
+    lua.push_optional(cookies.as_deref());
+    lua.push_optional(error.as_deref());
 
     call_or_stop(plugin, 3, 0, "web authorization callback");
 }
@@ -1899,12 +1910,11 @@ pub fn complete_file_share(request: u64, shared: bool) {
         return;
     };
 
-    if !unsafe { (*plugin).running() } {
+    let Some(mut lua) = running_callback(plugin, reference, true) else {
         return;
-    }
+    };
 
-    let state = unsafe { push_callback(plugin, reference, true) };
-    unsafe { lua::lua_pushboolean(state, c_int::from(shared)) };
+    lua.push_bool(shared);
     call_or_stop(plugin, 1, 0, "file share");
 }
 
@@ -1920,23 +1930,21 @@ pub fn complete_image_conversion(
         return;
     };
 
-    if !unsafe { (*plugin).running() } {
+    let Some(mut lua) = running_callback(plugin, reference, true) else {
         return;
-    }
-
-    let state = unsafe { push_callback(plugin, reference, true) };
+    };
 
     match converted {
-        Some(converted) => unsafe {
-            lua::lua_createtable(state, 0, 3);
-            lua::push_bytes(state, &converted.data);
-            lua::set_field(state, -2, "data");
-            lua::lua_pushinteger(state, i64::from(converted.width));
-            lua::set_field(state, -2, "width");
-            lua::lua_pushinteger(state, i64::from(converted.height));
-            lua::set_field(state, -2, "height");
-        },
-        None => unsafe { lua::lua_pushnil(state) },
+        Some(converted) => {
+            lua.create_table(0, 3);
+            lua.push_bytes(&converted.data);
+            lua.set_field(-2, "data");
+            lua.push_integer(i64::from(converted.width));
+            lua.set_field(-2, "width");
+            lua.push_integer(i64::from(converted.height));
+            lua.set_field(-2, "height");
+        }
+        None => lua.push_nil(),
     }
 
     call_or_stop(plugin, 1, 0, "image conversion");
@@ -1955,21 +1963,18 @@ pub fn complete_file_pick(
         return;
     };
 
-    if !unsafe { (*plugin).running() } {
+    let Some(mut lua) = running_callback(plugin, reference, true) else {
         return;
-    }
+    };
 
-    let state = unsafe { push_callback(plugin, reference, true) };
     let picked = matches!((&name, &data), (Some(_), Some(data)) if data.len() <= 1 << 20);
 
     if picked {
-        unsafe {
-            lua::lua_createtable(state, 0, 2);
-            lua::push_bytes(state, name.unwrap_or_default());
-            lua::set_field(state, -2, "name");
-            lua::push_bytes(state, data.unwrap_or_default());
-            lua::set_field(state, -2, "data");
-        }
+        lua.create_table(0, 2);
+        lua.push_bytes(name.unwrap_or_default());
+        lua.set_field(-2, "name");
+        lua.push_bytes(data.unwrap_or_default());
+        lua.set_field(-2, "data");
     } else {
         let too_large = data.as_ref().is_some_and(|data| data.len() > 1 << 20);
 
@@ -1981,10 +1986,8 @@ pub fn complete_file_pick(
 
         let reason = error.unwrap_or(fallback);
 
-        unsafe {
-            lua::lua_pushnil(state);
-            lua::push_bytes(state, &reason.as_bytes()[..reason.len().min(256)]);
-        }
+        lua.push_nil();
+        lua.push_bytes(&reason.as_bytes()[..reason.len().min(256)]);
     }
 
     call_or_stop(
@@ -2044,12 +2047,11 @@ pub fn emit_event(name: &str) {
                 continue;
             };
 
-            if !unsafe { (*plugin).running() } {
+            let Some(mut lua) = running_callback(plugin, reference, false) else {
                 continue;
-            }
+            };
 
-            let state = unsafe { push_callback(plugin, reference, false) };
-            unsafe { lua::push_str(state, event.value()) };
+            lua.push_str(event.value());
 
             if !call_or_stop(plugin, 1, 0, event.value()) {
                 break;
@@ -2069,14 +2071,17 @@ pub fn eval(identifier: &str, code: &str) -> String {
         return "error: the plugin is not running".into();
     };
 
-    let state = unsafe { (*plugin).state() };
-    let top = unsafe { lua::lua_gettop(state) };
+    let Some(mut lua) = (unsafe { (*plugin).lua() }) else {
+        return "error: the plugin is not running".into();
+    };
+
+    let top = lua.top();
     let expression = [b"return ".as_slice(), code.as_bytes()].concat();
 
     if unsafe { (*sandbox.as_ptr()).load(&expression, b"eval", b"t\0") }.is_some()
         && let Some(error) = unsafe { (*sandbox.as_ptr()).load(code.as_bytes(), b"eval", b"t\0") }
     {
-        unsafe { lua::lua_settop(state, top) };
+        lua.set_top(top);
         return format!("error: {}", String::from_utf8_lossy(&error));
     }
 
@@ -2085,56 +2090,43 @@ pub fn eval(identifier: &str, code: &str) -> String {
     trace_leave();
 
     if let Some(error) = evaluated {
-        unsafe { lua::lua_settop(state, top) };
+        lua.set_top(top);
         return format!("error: {}", String::from_utf8_lossy(&error));
     }
 
     let mut joined = String::new();
-    let last = unsafe { lua::lua_gettop(state) };
+    let last = lua.top();
 
     for index in top + 1..=last {
         if index > top + 1 {
             joined.push('\t');
         }
 
-        let mut length = 0;
-        let text = unsafe { lua::luaL_tolstring(state, index, &mut length) };
-        joined.push_str(&String::from_utf8_lossy(unsafe {
-            core::slice::from_raw_parts(text.cast::<u8>(), length)
-        }));
-        unsafe { lua::pop(state, 1) };
+        joined.push_str(&lua.display(index));
     }
 
-    unsafe { lua::lua_settop(state, top) };
+    lua.set_top(top);
 
     joined
 }
 
 fn kept_state(plugin: Option<*mut Plugin>) -> Option<Value> {
     let plugin = plugin?;
-    let state = unsafe { (*plugin).state() };
+    let mut lua = unsafe { (*plugin).lua() }?;
+    let top = lua.top();
+    lua.get_global(c"astral");
 
-    if state.is_null() {
-        return None;
+    if lua.is_table(-1) {
+        lua.get_field(-1, "state");
     }
 
-    let top = unsafe { lua::lua_gettop(state) };
-
-    unsafe {
-        lua::lua_getglobal(state, c"astral".as_ptr());
-
-        if lua::is_table(state, -1) {
-            lua::get_field(state, -1, "state");
-        }
-    }
-
-    let kept = if unsafe { lua::is_table(state, -1) } {
-        unsafe { crate::json::to_json(state, -1, 0) }
+    let kept = if lua.is_table(-1) {
+        lua.to_json(-1, 0)
     } else {
         None
     };
 
-    unsafe { lua::lua_settop(state, top) };
+    lua.set_top(top);
 
     if kept.is_none() {
         developer_log(&format!(
@@ -2147,32 +2139,28 @@ fn kept_state(plugin: Option<*mut Plugin>) -> Option<Value> {
 }
 
 fn restore_state(plugin: *mut Plugin, kept: &Value) {
-    let state = unsafe { (*plugin).state() };
+    let Some(mut lua) = (unsafe { (*plugin).lua() }) else {
+        return;
+    };
 
-    if state.is_null() {
+    let top = lua.top();
+    lua.get_global(c"astral");
+
+    if !lua.is_table(-1) {
+        lua.set_top(top);
         return;
     }
 
-    let top = unsafe { lua::lua_gettop(state) };
-    unsafe { lua::lua_getglobal(state, c"astral".as_ptr()) };
+    lua.push_json(kept, 0);
+    lua.set_field(-2, "state");
+    lua.get_field(-1, "on_reload");
 
-    if !unsafe { lua::is_table(state, -1) } {
-        unsafe { lua::lua_settop(state, top) };
-        return;
-    }
-
-    unsafe {
-        push_json(state, kept, 0);
-        lua::set_field(state, -2, "state");
-        lua::get_field(state, -1, "on_reload");
-    }
-
-    if unsafe { lua::is_function(state, -1) } {
-        unsafe { lua::get_field(state, -2, "state") };
+    if lua.is_function(-1) {
+        lua.get_field(-2, "state");
         call(plugin, 1, 0, "on_reload");
     }
 
-    unsafe { lua::lua_settop(state, top) };
+    lua.set_top(top);
 }
 
 pub fn remove(identifier: &str) {
