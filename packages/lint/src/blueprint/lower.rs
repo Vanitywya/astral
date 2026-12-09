@@ -19,12 +19,14 @@ pub struct Lowering<'a> {
     graph: &'a Graph,
 }
 
-fn meta<T: DeserializeOwned + Default>(node: &Node, name: &str) -> T {
-    node.meta
-        .get(name)
-        .cloned()
-        .and_then(|value| serde_json::from_value(value).ok())
+fn read<T: DeserializeOwned + Default>(value: Option<&Value>) -> T {
+    value
+        .and_then(|value| T::deserialize(value).ok())
         .unwrap_or_default()
+}
+
+fn meta<T: DeserializeOwned + Default>(node: &Node, name: &str) -> T {
+    read(node.meta.get(name))
 }
 
 fn named(node: &Node, what: &str) -> String {
@@ -78,10 +80,6 @@ fn names(text: &str, what: &str) -> Result<Vec<String>, String> {
     text.split(',').map(|name| plain_name(name, what)).collect()
 }
 
-fn comments(node: &Node, name: &str) -> Vec<Comment> {
-    meta(node, name)
-}
-
 impl<'a> Lowering<'a> {
     pub fn new(graph: &'a Graph) -> Self {
         Self { graph }
@@ -101,16 +99,6 @@ impl<'a> Lowering<'a> {
             .find(|node| node.kind == "chunk")
             .ok_or("Failed to find the main.lua node")?;
         self.chain(root, "body", 0)
-    }
-
-    fn after(&self, owner: &Node, pin: &str) -> Vec<Comment> {
-        owner
-            .meta
-            .get("after")
-            .and_then(|after| after.get(pin))
-            .cloned()
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default()
     }
 
     fn chain(&self, owner: &Node, pin: &str, depth: usize) -> Result<Block, String> {
@@ -135,7 +123,9 @@ impl<'a> Lowering<'a> {
         }
         Ok(Block {
             statements,
-            comments_after: self.after(owner, pin),
+            comments_after: read::<Vec<Comment>>(
+                owner.meta.get("after").and_then(|after| after.get(pin)),
+            ),
         })
     }
 
@@ -319,8 +309,8 @@ impl<'a> Lowering<'a> {
         };
         let mut statement = Statement {
             kind,
-            comments: comments(node, "comments"),
-            inner_comments: comments(node, "inner_comments"),
+            comments: meta(node, "comments"),
+            inner_comments: meta(node, "inner_comments"),
             trailing: meta(node, "trailing"),
             blank_before: meta(node, "blank_before"),
             blank_after_comments: meta(node, "blank_after_comments"),
@@ -355,14 +345,13 @@ impl<'a> Lowering<'a> {
                     value,
                 },
             };
-            let extra = layout.get(index).cloned().unwrap_or(Value::Null);
-            let read = |name: &str| extra.get(name).cloned().unwrap_or(Value::Null);
+            let extra = |name: &str| layout.get(index).and_then(|field| field.get(name));
             fields.push(Field {
                 kind,
-                comments: serde_json::from_value(read("comments")).unwrap_or_default(),
-                trailing: serde_json::from_value(read("trailing")).unwrap_or_default(),
-                blank_before: read("blank_before").as_bool().unwrap_or(false),
-                blank_after_comments: read("blank_after_comments").as_bool().unwrap_or(false),
+                comments: read(extra("comments")),
+                trailing: read(extra("trailing")),
+                blank_before: read(extra("blank_before")),
+                blank_after_comments: read(extra("blank_after_comments")),
             });
         }
         Ok(Expression::Table {

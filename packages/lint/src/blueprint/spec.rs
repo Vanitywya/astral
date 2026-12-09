@@ -4,6 +4,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::graph::{count, flag, text};
+use crate::syntax::parser::{COMPOUND_OPERATORS, UNARY_OPERATORS};
 
 pub type Api = BTreeMap<String, Vec<String>>;
 
@@ -15,14 +16,10 @@ const FUNCTION: &str = "#7c3aed";
 const DATA: &str = "#059669";
 const ROOT: &str = "#5865f2";
 
-pub const COMPOUND_OPERATORS: [&str; 12] = [
-    "+=", "-=", "*=", "/=", "//=", "%=", "^=", "..=", "|=", "&=", "<<=", "??=",
-];
-pub const BINARY_OPERATORS: [&str; 23] = [
+const BINARY_OPERATORS: [&str; 23] = [
     "+", "-", "*", "/", "//", "%", "^", "..", "==", "!=", "~=", "<", "<=", ">", ">=", "and", "or",
     "??", "&", "|", "<<", ">>", "~",
 ];
-pub const UNARY_OPERATORS: [&str; 5] = ["not", "-", "#", "~", "!"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Control {
