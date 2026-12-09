@@ -92,6 +92,11 @@ pub fn check_all() -> Result<(), String> {
         "packages/core/*.rs",
         "packages/support/*.rs",
         "packages/types/*.rs",
+        "packages/wire/*.rs",
+        "packages/diagnostics/*.rs",
+        "packages/discord/*.rs",
+        "packages/network/*.rs",
+        "packages/graphics/*.rs",
         "packages/tools/*.rs",
     ])?)
 }
