@@ -1,12 +1,15 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 
+use std::cell::RefCell;
+
 use astral_lint::blueprint;
+use astral_lint::blueprint::spec::Api;
 use astral_lint::format;
 use astral_lint::lint::{ApiEntries, LintInput, Problem};
-use astral_lint::syntax;
 use astral_lint::toml_json;
-use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 type State = *mut c_void;
@@ -84,21 +87,6 @@ unsafe extern "C-unwind" fn stop_runaway(state: State, _: *mut c_void) {
     }
 }
 
-fn escape(message: &str) -> String {
-    message.chars().fold(
-        String::with_capacity(message.len()),
-        |mut escaped, character| {
-            match character {
-                '"' => escaped.push_str("\\\""),
-                '\\' => escaped.push_str("\\\\"),
-                '\n' => escaped.push_str("\\n"),
-                _ => escaped.push(character),
-            }
-            escaped
-        },
-    )
-}
-
 unsafe fn top_text(state: State) -> Option<String> {
     let text = unsafe { lua_tolstring(state, -1, ptr::null_mut()) };
     (!text.is_null()).then(|| {
@@ -110,7 +98,7 @@ unsafe fn top_text(state: State) -> Option<String> {
 
 unsafe fn error_reply(state: State) -> String {
     let message = unsafe { top_text(state) }.unwrap_or_else(|| "unknown error".to_owned());
-    format!("{{\"error\":\"{}\"}}", escape(&message))
+    json!({ "error": message }).to_string()
 }
 
 unsafe fn run(state: State, harness: &CStr, source: *const c_char) -> String {
@@ -187,7 +175,7 @@ struct LintRequest {
 }
 
 fn lint(input: &str) -> Result<Value, String> {
-    let request: LintRequest = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    let request: LintRequest = read(input)?;
     let entries = request.entries.map(ApiEntries::new);
     let problems = astral_lint::lint::lint(&LintInput {
         source: &request.source,
@@ -201,61 +189,41 @@ fn lint(input: &str) -> Result<Value, String> {
 }
 
 fn indent_of(input: &str) -> Result<Value, String> {
-    let (before, line): (String, String) =
-        serde_json::from_str(input).map_err(|error| error.to_string())?;
+    let (before, line): (String, String) = read(input)?;
     Ok(Value::String(format::indent_of(&before, &line)))
 }
 
 fn toml_stringify(input: &str) -> Result<Value, String> {
-    let value: Value = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    let value: Value = read(input)?;
     Ok(Value::String(toml_json::stringify(&value)))
 }
 
-fn parse_lua(input: &str) -> Result<Value, String> {
-    let block = syntax::parse(input)?;
-    serde_json::to_value(block).map_err(|error| error.to_string())
-}
-
-#[derive(serde::Deserialize)]
-struct PrintInput {
-    tree: syntax::tree::Block,
-    source: Option<String>,
-}
-
-fn print_lua(input: &str) -> Result<Value, String> {
-    let request: PrintInput = serde_json::from_str(input).map_err(|error| error.to_string())?;
-    Ok(Value::String(syntax::print(
-        &request.tree,
-        request.source.as_deref(),
-    )))
-}
-
 thread_local! {
-    static BLUEPRINT_API: std::cell::RefCell<blueprint::spec::Api> = std::cell::RefCell::default();
+    static BLUEPRINT_API: RefCell<Api> = RefCell::default();
 }
 
-fn read<T: serde::de::DeserializeOwned>(input: &str) -> Result<T, String> {
+fn read<T: DeserializeOwned>(input: &str) -> Result<T, String> {
     serde_json::from_str(input).map_err(|error| error.to_string())
 }
 
-fn json_value<T: serde::Serialize>(value: &T) -> Result<Value, String> {
+fn json_value<T: Serialize>(value: &T) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|error| error.to_string())
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct GraphRequest {
     source: String,
     #[serde(default)]
     layout: blueprint::layout::Layout,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct LuaRequest {
     graph: blueprint::graph::Graph,
     source: String,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct SpecRequest {
     #[serde(rename = "type")]
     kind: String,
@@ -266,24 +234,27 @@ struct SpecRequest {
 }
 
 fn blueprint_tool(name: &str, input: &str) -> Result<Value, String> {
-    let api = BLUEPRINT_API.with(|api| api.borrow().clone());
+    if name == "blueprint_api" {
+        let next: Api = read(input)?;
+        BLUEPRINT_API.set(next);
+        return Ok(Value::Null);
+    }
+    BLUEPRINT_API.with_borrow(|api| blueprint_query(name, input, api))
+}
+
+fn blueprint_query(name: &str, input: &str, api: &Api) -> Result<Value, String> {
     match name {
-        "blueprint_api" => {
-            let next: blueprint::spec::Api = read(input)?;
-            BLUEPRINT_API.with(|api| *api.borrow_mut() = next);
-            Ok(Value::Null)
-        }
         "blueprint_graph" => {
             let request: GraphRequest = read(input)?;
             json_value(&blueprint::to_graph(
                 &request.source,
-                &api,
+                api,
                 &request.layout,
             )?)
         }
         "blueprint_refresh" => {
             let request: LuaRequest = read(input)?;
-            json_value(&blueprint::refresh(&request.graph, &request.source, &api)?)
+            json_value(&blueprint::refresh(&request.graph, &request.source, api)?)
         }
         "blueprint_lua" => {
             let request: LuaRequest = read(input)?;
@@ -302,10 +273,10 @@ fn blueprint_tool(name: &str, input: &str) -> Result<Value, String> {
                 &request.kind,
                 &request.values,
                 request.callee_linked,
-                &api,
+                api,
             ))
         }
-        "blueprint_palette" => json_value(&blueprint::palette::palette(&api)),
+        "blueprint_palette" => json_value(&blueprint::palette::palette(api)),
         _ => Err(format!("unknown tool {name}")),
     }
 }
@@ -316,14 +287,6 @@ fn tool(name: &str, input: &str) -> Result<Value, String> {
         "indent_after" => Ok(Value::String(format::indent_after(input))),
         "indent_of" => indent_of(input),
         "lint" => lint(input),
-        "parse" => parse_lua(input),
-        "parse_expression" => syntax::parse_expression(input).and_then(|expression| {
-            serde_json::to_value(expression).map_err(|error| error.to_string())
-        }),
-        "print" => print_lua(input),
-        "print_expression" => serde_json::from_str(input)
-            .map(|expression| Value::String(syntax::print_expression(&expression)))
-            .map_err(|error| error.to_string()),
         "toml_parse" => toml_json::parse(input),
         "toml_stringify" => toml_stringify(input),
         _ if name.starts_with("blueprint_") => blueprint_tool(name, input),
