@@ -211,12 +211,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "astral-packaging"
+version = "0.1.0"
+dependencies = [
+ "astral-core",
+ "astral-tools-support",
+ "base64 0.22.1",
+ "flate2",
+ "plist",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "toml",
+ "workspace-hack",
+ "zip",
+]
+
+[[package]]
 name = "astral-tools"
 version = "0.11.0"
 dependencies = [
  "adb_client",
  "astral-core",
  "astral-lint",
+ "astral-packaging",
  "astral-tools-support",
  "base64 0.22.1",
  "ed25519-dalek",
@@ -225,7 +245,6 @@ dependencies = [
  "ratatui",
  "regex",
  "resvg",
- "ring",
  "serde",
  "serde_json",
  "sha1 0.10.7",
