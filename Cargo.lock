@@ -285,6 +285,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "astral-render"
+version = "0.1.0"
+dependencies = [
+ "astral-core",
+ "astral-tools-support",
+ "resvg",
+ "serde_json",
+ "toml",
+ "ttf-parser",
+ "ureq 2.12.1",
+ "workspace-hack",
+]
+
+[[package]]
 name = "astral-tools"
 version = "0.11.0"
 dependencies = [
@@ -294,6 +308,7 @@ dependencies = [
  "astral-lint",
  "astral-packaging",
  "astral-release",
+ "astral-render",
  "astral-tools-support",
  "base64 0.22.1",
  "ed25519-dalek",
@@ -306,8 +321,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
- "ttf-parser",
- "tungstenite",
  "ureq 2.12.1",
  "workspace-hack",
  "zip",
