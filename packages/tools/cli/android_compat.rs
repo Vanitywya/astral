@@ -469,9 +469,7 @@ pub fn scan(apks: &[PathBuf], properties: &[String]) -> Result<AndroidCompat, St
     let has_string = |value: &str| combined.strings.contains(value);
     let guest_host = GUEST_HOSTS.iter().any(|class| has_class(class));
     result.phoenix = guest_host && has_class(MAIN_ACTIVITY);
-    result
-        .classes
-        .insert("GuestHost".into(), guest_host);
+    result.classes.insert("GuestHost".into(), guest_host);
     result
         .classes
         .insert("MainActivity".into(), has_class(MAIN_ACTIVITY));

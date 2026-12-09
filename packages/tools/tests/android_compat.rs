@@ -41,7 +41,11 @@ fn test_dex() -> Vec<u8> {
 }
 
 fn dex_with(guest_host: &str, static_dispatch: bool) -> Vec<u8> {
-    let event = if static_dispatch { vec![guest_host, "[B", FUNCTION0, LAMBDA, "I"] } else { vec!["[B", FUNCTION0] };
+    let event = if static_dispatch {
+        vec![guest_host, "[B", FUNCTION0, LAMBDA, "I"]
+    } else {
+        vec!["[B", FUNCTION0]
+    };
     let prototypes: Vec<(Vec<&str>, &str)> = vec![
         (vec!["[B", "I"], "V"),
         (event, "V"),
@@ -76,7 +80,16 @@ fn dex_with(guest_host: &str, static_dispatch: bool) -> Vec<u8> {
         "change",
     ];
     strings.sort_unstable();
-    let mut types = vec![guest_host, LAMBDA, MAIN_ACTIVITY, FUNCTION0, INTENT, "[B", "I", "V"];
+    let mut types = vec![
+        guest_host,
+        LAMBDA,
+        MAIN_ACTIVITY,
+        FUNCTION0,
+        INTENT,
+        "[B",
+        "I",
+        "V",
+    ];
     types.sort_unstable();
     let mut methods: Vec<(usize, usize, usize)> = declared
         .iter()
@@ -237,7 +250,12 @@ fn scans_phoenix_classes_methods_properties_and_events() {
 #[test]
 fn accepts_the_leyline_host_and_its_static_event_dispatch() {
     let directory = temporary("dex-leyline");
-    let path = apk(&directory.0, "Leyline.apk", "classes.dex", dex_with(LEYLINE_GUEST_HOST, true));
+    let path = apk(
+        &directory.0,
+        "Leyline.apk",
+        "classes.dex",
+        dex_with(LEYLINE_GUEST_HOST, true),
+    );
     let result = android_compat::scan(&[path], &properties(&["text"])).expect("scan");
     assert!(result.phoenix);
     assert_eq!(result.methods.get("GuestHost event callback"), Some(&true));
