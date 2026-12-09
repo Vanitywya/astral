@@ -1,5 +1,3 @@
-use workspace_hack as _;
-
 pub mod author;
 pub mod create;
 pub mod discord_types;

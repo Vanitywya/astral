@@ -138,7 +138,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "unicode-segmentation",
- "workspace-hack",
  "zip",
 ]
 
@@ -161,7 +160,6 @@ dependencies = [
  "syn 2.0.119",
  "toml",
  "ureq 2.12.1",
- "workspace-hack",
 ]
 
 [[package]]
@@ -182,7 +180,6 @@ dependencies = [
  "resvg",
  "serde_json",
  "toml",
- "workspace-hack",
 ]
 
 [[package]]
@@ -204,7 +201,6 @@ dependencies = [
  "sha2 0.10.9",
  "tungstenite",
  "ureq 2.12.1",
- "workspace-hack",
  "zip",
 ]
 
@@ -219,7 +215,6 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
- "workspace-hack",
 ]
 
 [[package]]
@@ -229,7 +224,6 @@ dependencies = [
  "astral-support",
  "serde_json",
  "toml",
- "workspace-hack",
 ]
 
 [[package]]
@@ -243,7 +237,6 @@ dependencies = [
  "astral-tools-support",
  "regex",
  "serde_json",
- "workspace-hack",
 ]
 
 [[package]]
@@ -258,7 +251,6 @@ dependencies = [
  "syntect",
  "ttf-parser",
  "two-face",
- "workspace-hack",
 ]
 
 [[package]]
@@ -268,7 +260,6 @@ dependencies = [
  "libc",
  "objc2",
  "objc2-foundation",
- "workspace-hack",
 ]
 
 [[package]]
@@ -287,7 +278,6 @@ dependencies = [
  "objc2-ui-kit",
  "objc2-web-kit",
  "serde_json",
- "workspace-hack",
 ]
 
 [[package]]
@@ -318,7 +308,6 @@ dependencies = [
  "sonic-rs",
  "toml",
  "unicode-segmentation",
- "workspace-hack",
 ]
 
 [[package]]
@@ -329,7 +318,6 @@ dependencies = [
  "astral-types",
  "serde_json",
  "ureq 3.5.2",
- "workspace-hack",
  "zstd",
 ]
 
@@ -348,7 +336,6 @@ dependencies = [
  "sha1 0.10.7",
  "sha2 0.10.9",
  "toml",
- "workspace-hack",
  "zip",
 ]
 
@@ -367,7 +354,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
- "workspace-hack",
 ]
 
 [[package]]
@@ -381,7 +367,6 @@ dependencies = [
  "toml",
  "ttf-parser",
  "ureq 2.12.1",
- "workspace-hack",
 ]
 
 [[package]]
@@ -402,7 +387,6 @@ dependencies = [
  "serde_json",
  "toml",
  "ttf-parser",
- "workspace-hack",
  "zip",
 ]
 
@@ -417,7 +401,6 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
- "workspace-hack",
  "zip",
 ]
 
@@ -446,7 +429,6 @@ dependencies = [
  "sha2 0.10.9",
  "toml",
  "ureq 2.12.1",
- "workspace-hack",
  "zip",
 ]
 
@@ -455,7 +437,6 @@ name = "astral-tools-support"
 version = "0.1.0"
 dependencies = [
  "glob",
- "workspace-hack",
  "zip",
 ]
 
@@ -464,7 +445,6 @@ name = "astral-types"
 version = "0.11.0"
 dependencies = [
  "memchr",
- "workspace-hack",
 ]
 
 [[package]]
@@ -475,7 +455,6 @@ dependencies = [
  "astral-types",
  "divan",
  "serde_json",
- "workspace-hack",
 ]
 
 [[package]]
@@ -2095,7 +2074,6 @@ dependencies = [
  "libc",
  "objc2",
  "objc2-foundation",
- "workspace-hack",
 ]
 
 [[package]]
@@ -3912,53 +3890,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "workspace-hack"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "bitflags 2.13.2",
- "bytemuck",
- "cc",
- "curve25519-dalek",
- "ed25519",
- "ed25519-dalek",
- "errno",
- "flate2",
- "getrandom 0.2.17",
- "getrandom 0.4.3",
- "hashbrown",
- "http",
- "httparse",
- "libc",
- "log",
- "num-traits",
- "once_cell",
- "percent-encoding",
- "plist",
- "proc-macro2",
- "quote",
- "regex-automata",
- "regex-lite",
- "regex-syntax",
- "resvg",
- "rustix",
- "serde",
- "serde_core",
- "sha2 0.10.9",
- "simd-adler32",
- "smallvec",
- "syn 2.0.119",
- "syn 3.0.10",
- "thiserror 2.0.21",
- "ttf-parser",
- "typenum",
- "usvg",
- "zerocopy",
- "zeroize",
- "zlib-rs",
 ]
 
 [[package]]
