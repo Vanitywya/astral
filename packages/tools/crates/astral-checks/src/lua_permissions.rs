@@ -29,6 +29,7 @@ pub fn missing_permissions(
 ) -> BTreeSet<(String, String)> {
     let reference =
         regex::Regex::new(r"\bastral(?:\.[a-z_][a-z0-9_]*)+").expect("reference pattern");
+
     reference
         .find_iter(source)
         .filter_map(|found| {
@@ -42,8 +43,10 @@ pub fn missing_permissions(
 pub fn plugin_sources(folder: &Path, out: &mut String) -> Result<(), String> {
     let entries =
         std::fs::read_dir(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+
     for entry in entries.flatten() {
         let path = entry.path();
+
         if path.is_dir() && path.file_name().is_some_and(|name| name != "tests") {
             plugin_sources(&path, out)?;
         } else if path.extension().is_some_and(|extension| extension == "lua") {
@@ -51,6 +54,7 @@ pub fn plugin_sources(folder: &Path, out: &mut String) -> Result<(), String> {
             out.push('\n');
         }
     }
+
     Ok(())
 }
 
@@ -58,6 +62,7 @@ fn declared(folder: &Path) -> Result<BTreeSet<String>, String> {
     let text = repo::read(&folder.join("manifest.toml"))?;
     let manifest: DeclaredPermissions = toml::from_str(&text)
         .map_err(|error| format!("{}/manifest.toml: {error}", folder.display()))?;
+
     Ok(manifest.permissions.into_iter().collect())
 }
 
@@ -68,9 +73,11 @@ pub fn check_plugins() -> Result<(), String> {
         "permissions.toml",
     ]))?)?;
     let mut problems = Vec::new();
+
     for folder in repo::all_plugin_folders()? {
         let mut source = String::new();
         plugin_sources(&folder, &mut source)?;
+
         for (call, needed) in missing_permissions(&map, &declared(&folder)?, &source) {
             let name = folder
                 .file_name()
@@ -81,5 +88,6 @@ pub fn check_plugins() -> Result<(), String> {
             ));
         }
     }
+
     problems::report("plugin permissions", &problems)
 }

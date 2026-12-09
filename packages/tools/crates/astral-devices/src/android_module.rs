@@ -46,28 +46,35 @@ struct Toolchain {
 
 pub fn tools_cache() -> PathBuf {
     let explicit = environment("ASTRAL_TOOLS_CACHE");
+
     if !explicit.is_empty() {
         return PathBuf::from(explicit);
     }
+
     let xdg = environment("XDG_CACHE_HOME");
+
     let base = if xdg.is_empty() {
         PathBuf::from(environment("HOME")).join(".cache")
     } else {
         PathBuf::from(xdg)
     };
+
     base.join("astral").join("tools")
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
 fn fetched(download: &Download, tools: &Path) -> Result<PathBuf, String> {
     let target = tools.join(download.file);
+
     if target.is_file() && sha256_file(&target)? == download.sha256 {
         return Ok(target);
     }
+
     std::fs::create_dir_all(tools).map_err(|error| error.to_string())?;
     eprintln!("downloading {}", download.url);
     let response = ureq::get(download.url)
@@ -79,23 +86,28 @@ fn fetched(download: &Download, tools: &Path) -> Result<PathBuf, String> {
         .read_to_end(&mut bytes)
         .map_err(|error| format!("{}: {error}", download.url))?;
     let digest = format!("{:x}", Sha256::digest(&bytes));
+
     if digest != download.sha256 {
         return Err(format!(
             "{} has SHA-256 {digest}, expected {}",
             download.file, download.sha256
         ));
     }
+
     let partial = tools.join(format!("{}.partial", download.file));
     std::fs::write(&partial, &bytes).map_err(|error| error.to_string())?;
     std::fs::rename(&partial, &target).map_err(|error| error.to_string())?;
+
     Ok(target)
 }
 
 fn xposed_classes(tools: &Path) -> Result<PathBuf, String> {
     let target = tools.join("libxposed-api-102.0.0.jar");
+
     if target.is_file() {
         return Ok(target);
     }
+
     let archive = fetched(&XPOSED_API, tools)?;
     let file = std::fs::File::open(&archive).map_err(|error| error.to_string())?;
     let mut zip = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
@@ -107,6 +119,7 @@ fn xposed_classes(tools: &Path) -> Result<PathBuf, String> {
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     std::fs::write(&target, bytes).map_err(|error| error.to_string())?;
+
     Ok(target)
 }
 
@@ -127,6 +140,7 @@ fn android_jar() -> Result<PathBuf, String> {
     let platforms = sdk_root()?.join("platforms");
     let mut candidates = files::glob(&platforms.join(format!("{PLATFORM}*/android.jar")));
     candidates.sort();
+
     candidates
         .pop()
         .ok_or_else(|| format!("{PLATFORM} is not installed in {}", platforms.display()))
@@ -135,11 +149,13 @@ fn android_jar() -> Result<PathBuf, String> {
 pub fn prefetch(tools: &Path) -> Result<(), String> {
     fetched(&R8, tools)?;
     xposed_classes(tools)?;
+
     Ok(())
 }
 
 fn toolchain(java_home: &Path) -> Result<Toolchain, String> {
     let tools = tools_cache();
+
     Ok(Toolchain {
         java_home: java_home.to_path_buf(),
         r8: fetched(&R8, &tools)?,
@@ -165,6 +181,7 @@ fn java_sources(module: &Path) -> Vec<PathBuf> {
         }
     });
     sources.sort();
+
     sources
 }
 
@@ -173,11 +190,13 @@ fn sources_digest(module: &Path) -> Result<String, String> {
     hasher.update(R8.sha256);
     hasher.update(XPOSED_API.sha256);
     hasher.update(JAVA_RELEASE);
+
     for source in java_sources(module) {
         let relative = source.strip_prefix(module).unwrap_or(&source);
         hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
         hasher.update(std::fs::read(&source).map_err(|error| error.to_string())?);
     }
+
     Ok(format!("{:x}", hasher.finalize()))
 }
 
@@ -187,9 +206,11 @@ fn module_directory() -> PathBuf {
 
 pub fn check_stub() -> Result<(), String> {
     let saved = std::fs::read_to_string(repo::path(&STUB_DIGEST)).unwrap_or_default();
+
     if repo::path(&STUB_DEX).is_file() && saved.trim() == sources_digest(&module_directory())? {
         return Ok(());
     }
+
     Err(
         "packages/android/module/classes.dex is stale: run cargo astral android stub (needs a JDK)"
             .into(),
@@ -202,9 +223,11 @@ fn compile_java(
     work: &Path,
 ) -> Result<PathBuf, String> {
     let classes = work.join("classes");
+
     if classes.exists() {
         std::fs::remove_dir_all(&classes).map_err(|error| error.to_string())?;
     }
+
     let classpath = [
         repo::text(&toolchain.android_jar),
         repo::text(&toolchain.xposed_api),
@@ -236,6 +259,7 @@ fn compile_java(
     let list = work.join("classes.list");
     let lines: Vec<String> = compiled.iter().map(|path| repo::text(path)).collect();
     std::fs::write(&list, lines.join("\n")).map_err(|error| error.to_string())?;
+
     Ok(list)
 }
 
@@ -243,6 +267,7 @@ fn dex(toolchain: &Toolchain, list: &Path, output: &Path) -> Result<PathBuf, Str
     if output.exists() {
         std::fs::remove_dir_all(output).map_err(|error| error.to_string())?;
     }
+
     std::fs::create_dir_all(output).map_err(|error| error.to_string())?;
     let arguments = strings(&[
         "-cp",
@@ -260,6 +285,7 @@ fn dex(toolchain: &Toolchain, list: &Path, output: &Path) -> Result<PathBuf, Str
         &format!("@{}", repo::text(list)),
     ]);
     repo::run(output, &toolchain.tool("java"), &arguments)?;
+
     Ok(output.join("classes.dex"))
 }
 
@@ -277,6 +303,7 @@ pub fn build_stub(java_home: &Path) -> Result<PathBuf, String> {
         format!("{}\n", sources_digest(&module)?),
     )
     .map_err(|error| error.to_string())?;
+
     Ok(target)
 }
 
@@ -307,6 +334,7 @@ fn link_manifest(module: &Path, work: &Path, android_jar: &Path) -> Result<PathB
             "--debug-mode",
         ]),
     )?;
+
     Ok(linked)
 }
 
@@ -318,6 +346,7 @@ impl Package {
     fn create(path: &Path) -> Result<Self, String> {
         let file =
             std::fs::File::create(path).map_err(|error| format!("{}: {error}", path.display()))?;
+
         Ok(Self {
             writer: zip::ZipWriter::new(file),
         })
@@ -330,9 +359,11 @@ impl Package {
                 .with_alignment(alignment),
             None => SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
         };
+
         self.writer
             .start_file(name, options)
             .map_err(|error| format!("{name}: {error}"))?;
+
         self.writer
             .write_all(bytes)
             .map_err(|error| format!("{name}: {error}"))
@@ -340,6 +371,7 @@ impl Package {
 
     fn add_file(&mut self, name: &str, path: &Path, stored: Option<u16>) -> Result<(), String> {
         let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+
         self.add(name, &bytes, stored)
     }
 
@@ -351,6 +383,7 @@ impl Package {
             }
         });
         entries.sort();
+
         for path in entries {
             let relative = path
                 .strip_prefix(root)
@@ -359,6 +392,7 @@ impl Package {
                 .replace('\\', "/");
             self.add_file(&format!("{prefix}{relative}"), &path, None)?;
         }
+
         Ok(())
     }
 
@@ -369,15 +403,18 @@ impl Package {
     ) -> Result<(), String> {
         let file = std::fs::File::open(archive).map_err(|error| error.to_string())?;
         let mut zip = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
+
         for index in 0..zip.len() {
             let mut entry = zip.by_index(index).map_err(|error| error.to_string())?;
             let name = entry
                 .name()
                 .map(|name| name.to_string())
                 .unwrap_or_default();
+
             if entry.is_dir() {
                 continue;
             }
+
             let Some(stored) = keep(&name) else { continue };
             let mut bytes = Vec::new();
             entry
@@ -385,6 +422,7 @@ impl Package {
                 .map_err(|error| error.to_string())?;
             self.add(&name, &bytes, stored)?;
         }
+
         Ok(())
     }
 
@@ -401,6 +439,7 @@ fn sign(unsigned: &Path, signed: &Path) -> Result<(), String> {
         &std::fs::read(unsigned).map_err(|error| format!("{}: {error}", unsigned.display()))?,
     )?;
     let key = astral_packaging::apk_signing::debug_key()?;
+
     std::fs::write(
         signed,
         astral_packaging::apk_signing::sign_v2(&bytes, &key)?,
@@ -429,13 +468,16 @@ pub fn build(natives: &[(String, PathBuf)], output: &Path) -> Result<PathBuf, St
     package.add_archive_entries(&linked, &linked_entry)?;
     package.add_file("classes.dex", &repo::path(&STUB_DEX), None)?;
     package.add_tree("", &module.join("src/main/resources"))?;
+
     for (abi, library) in natives {
         package.add_file(&format!("lib/{abi}/{NATIVE_LIBRARY}"), library, None)?;
     }
+
     package.add_tree("assets/astral/", &assets)?;
     package.finish()?;
     std::fs::create_dir_all(output).map_err(|error| error.to_string())?;
     let signed = output.join("astral-module.apk");
     sign(&unsigned, &signed)?;
+
     Ok(signed)
 }

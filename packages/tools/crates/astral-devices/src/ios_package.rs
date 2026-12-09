@@ -16,6 +16,7 @@ const PACKAGE_NAME: &str = "app.astral.ios";
 const ROOTLESS_PREFIX: &str = "var/jb";
 const TWEAK_DIRECTORY: &str = "Library/MobileSubstrate/DynamicLibraries";
 const RESOURCE_DIRECTORY: &str = "usr/lib/astral";
+
 const ARCHITECTURES: [(&str, &str); 2] =
     [("iphoneos-arm64", ROOTLESS_PREFIX), ("iphoneos-arm64e", "")];
 
@@ -33,6 +34,7 @@ fn linux_environment(minimum_ios: &str) -> Result<Vec<(String, String)>, String>
     let archiver = repo::text(&ios_toolchain::toolchain_bin()?.join("llvm-ar"));
     let flags = clang.arguments.join(" ");
     let cxx = clang.program.replace("clang", "clang++");
+
     Ok(vec![
         ("IOS_CLANG".into(), clang.program.clone()),
         ("IOS_AR".into(), archiver.clone()),
@@ -59,6 +61,7 @@ fn add_linux_link_flags(
         .map(|argument| format!("-Clink-arg={argument}"))
         .collect();
     let link_flags = link_flags.join(" ");
+
     match variables.iter_mut().find(|(name, _)| name == "RUSTFLAGS") {
         Some((_, flags)) => {
             flags.push(' ');
@@ -70,6 +73,7 @@ fn add_linux_link_flags(
             variables.push(("RUSTFLAGS".into(), flags));
         }
     }
+
     Ok(())
 }
 
@@ -78,9 +82,11 @@ fn build_library(package_version: &str) -> Result<PathBuf, String> {
         ("ASTRAL_COMMIT".into(), crate::android::commit()),
         ("ASTRAL_PACKAGE_VERSION".into(), package_version.to_owned()),
     ];
+
     if let Some(flags) = crate::pgo::release_rustflags() {
         variables.push(("RUSTFLAGS".into(), flags));
     }
+
     cross_build("astral-ios", MINIMUM_IOS, BUILT_LIBRARY, variables)
 }
 
@@ -91,10 +97,12 @@ pub fn cross_build(
     mut variables: Vec<(String, String)>,
 ) -> Result<PathBuf, String> {
     variables.push(("IPHONEOS_DEPLOYMENT_TARGET".into(), minimum_ios.to_owned()));
+
     if !cfg!(target_os = "macos") {
         variables.extend(linux_environment(minimum_ios)?);
         add_linux_link_flags(&mut variables, minimum_ios)?;
     }
+
     let borrowed: Vec<(&str, &str)> = variables
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
@@ -114,6 +122,7 @@ pub fn cross_build(
             package,
         ]),
     )?;
+
     Ok(repo::path(&[
         "target",
         TRIPLE,
@@ -126,7 +135,9 @@ fn tool(name: &str) -> Result<String, String> {
     if cfg!(target_os = "macos") {
         return Ok(name.to_owned());
     }
+
     let upstream = Path::new(UPSTREAM_LLVM);
+
     [
         ios_toolchain::toolchain_bin()?.join(name),
         upstream.join(name),
@@ -142,9 +153,11 @@ fn prepare_dylib(built: &Path, work: &Path) -> Result<PathBuf, String> {
     let dylib = work.join(DYLIB);
     files::copy(built, &dylib)?;
     let symbols = symbols_path();
+
     if symbols.exists() {
         std::fs::remove_dir_all(&symbols).map_err(|error| error.to_string())?;
     }
+
     repo::run(
         work,
         &tool("dsymutil")?,
@@ -152,6 +165,7 @@ fn prepare_dylib(built: &Path, work: &Path) -> Result<PathBuf, String> {
     )?;
     repo::run(work, &tool("strip")?, &["-x".into(), repo::text(&dylib)])?;
     ios_toolchain::sign_ad_hoc(&dylib, None)?;
+
     Ok(dylib)
 }
 
@@ -182,6 +196,7 @@ fn payload(dylib: &Path, resources: &Path) -> Result<Vec<Entry>, String> {
         RESOURCE_DIRECTORY,
         deb_writer::tree(resources)?,
     ));
+
     Ok(entries)
 }
 
@@ -204,6 +219,7 @@ fn control(architecture: &str, version: &str, entries: &[Entry]) -> Result<Vec<u
     lines.push(format!("Architecture: {architecture}"));
     lines.push(format!("Version: {version}"));
     lines.push(format!("Installed-Size: {}", installed_kilobytes(entries)));
+
     Ok(format!("{}\n", lines.join("\n")).into_bytes())
 }
 
@@ -218,6 +234,7 @@ fn write_debs(dylib: &Path, resources: &Path, version: &str) -> Result<Vec<PathB
     std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let modified = timestamp();
     let mut written = Vec::new();
+
     for (architecture, prefix) in ARCHITECTURES {
         let data = deb_writer::with_prefix(prefix, payload(dylib, resources)?);
         let control_entries = vec![Entry {
@@ -230,6 +247,7 @@ fn write_debs(dylib: &Path, resources: &Path, version: &str) -> Result<Vec<PathB
         std::fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;
         written.push(path);
     }
+
     Ok(written)
 }
 
@@ -240,13 +258,16 @@ pub fn build(suffix: &str) -> Result<Vec<PathBuf>, String> {
     );
     let built = build_library(&version)?;
     let work = repo::path(&["target", TRIPLE, &repo::rust_profile(), "package"]);
+
     if work.exists() {
         std::fs::remove_dir_all(&work).map_err(|error| error.to_string())?;
     }
+
     std::fs::create_dir_all(&work).map_err(|error| error.to_string())?;
     let dylib = prepare_dylib(&built, &work)?;
     let resources = work.join("resources");
     crate::stage::stage_resources(&resources)?;
+
     write_debs(&dylib, &resources, &version)
 }
 
@@ -254,8 +275,10 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
     let flags = Flags::new("ios-package")
         .string("suffix", &environment("PACKAGE_SUFFIX"))
         .parse(arguments)?;
+
     for deb in build(&flags.get("suffix"))? {
         println!("{}", deb.display());
     }
+
     Ok(())
 }

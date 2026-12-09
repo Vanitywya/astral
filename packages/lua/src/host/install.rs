@@ -17,20 +17,30 @@ const PRELUDE_SOURCE: &str = include_str!("../prelude.lua");
 
 static PRELUDE: OnceLock<Vec<u8>> = OnceLock::new();
 
-unsafe extern "C" fn collect_chunk(_: *mut LuaState, data: *const c_void, size: usize, into: *mut c_void) -> c_int {
+unsafe extern "C" fn collect_chunk(
+    _: *mut LuaState,
+    data: *const c_void,
+    size: usize,
+    into: *mut c_void,
+) -> c_int {
     let into = unsafe { &mut *into.cast::<Vec<u8>>() };
+
     if !data.is_null() && size > 0 {
         into.extend_from_slice(unsafe { core::slice::from_raw_parts(data.cast::<u8>(), size) });
     }
+
     0
 }
 
 fn compile_prelude() -> Vec<u8> {
     let state = unsafe { lua::luaL_newstate() };
+
     if state.is_null() {
         return Vec::new();
     }
+
     let mut bytecode = Vec::new();
+
     let loaded = unsafe {
         lua::luaL_loadbufferx(
             state,
@@ -40,10 +50,20 @@ fn compile_prelude() -> Vec<u8> {
             c"t".as_ptr(),
         )
     };
+
     if loaded == lua::OK {
-        unsafe { lua::lua_dump(state, collect_chunk, (&mut bytecode as *mut Vec<u8>).cast(), 1) };
+        unsafe {
+            lua::lua_dump(
+                state,
+                collect_chunk,
+                (&mut bytecode as *mut Vec<u8>).cast(),
+                1,
+            )
+        };
     }
+
     unsafe { lua::lua_close(state) };
+
     bytecode
 }
 
@@ -181,12 +201,19 @@ unsafe fn function(state: *mut LuaState, plugin: *mut Plugin, name: &str, body: 
     }
 }
 
-unsafe fn group(state: *mut LuaState, plugin: *mut Plugin, name: &str, entries: &[(&str, CFunction)]) {
+unsafe fn group(
+    state: *mut LuaState,
+    plugin: *mut Plugin,
+    name: &str,
+    entries: &[(&str, CFunction)],
+) {
     unsafe {
         lua::new_table(state);
+
         for (field, body) in entries {
             function(state, plugin, field, *body);
         }
+
         lua::set_field(state, -2, name);
     }
 }
@@ -212,6 +239,7 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
     let state = unsafe { (*plugin).state() };
     let identifier = unsafe { (*plugin).identifier().to_owned() };
     let locale = unsafe { (*plugin).package.locale.clone() };
+
     unsafe {
         lua::new_table(state);
         function(state, plugin, "log", log);
@@ -262,13 +290,27 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
                 ("iso", api::astral_lua_time_iso),
             ],
         );
-        group(state, plugin, "base64", &[("encode", base64_encode), ("decode", base64_decode)]);
-        group(state, plugin, "device", &[("silent_mode", api::astral_lua_device_silent_mode)]);
+        group(
+            state,
+            plugin,
+            "base64",
+            &[("encode", base64_encode), ("decode", base64_decode)],
+        );
+        group(
+            state,
+            plugin,
+            "device",
+            &[("silent_mode", api::astral_lua_device_silent_mode)],
+        );
         group(
             state,
             plugin,
             "text",
-            &[("graphemes", text_graphemes), ("length", text_length), ("truncate", text_truncate)],
+            &[
+                ("graphemes", text_graphemes),
+                ("length", text_length),
+                ("truncate", text_truncate),
+            ],
         );
         group(
             state,
@@ -291,7 +333,12 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
                 ("cached", images_cached),
             ],
         );
-        group(state, plugin, "protobuf", &[("set_bool_path", protobuf_set_bool_path)]);
+        group(
+            state,
+            plugin,
+            "protobuf",
+            &[("set_bool_path", protobuf_set_bool_path)],
+        );
         group(
             state,
             plugin,
@@ -369,8 +416,18 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
                 ("usage", api::astral_lua_files_usage),
             ],
         );
-        group(state, plugin, "events", &[("on", subscribe), ("off", unsubscribe)]);
-        group(state, plugin, "bus", &[("on", bus_on), ("off", bus_off), ("emit", bus_emit)]);
+        group(
+            state,
+            plugin,
+            "events",
+            &[("on", subscribe), ("off", unsubscribe)],
+        );
+        group(
+            state,
+            plugin,
+            "bus",
+            &[("on", bus_on), ("off", bus_off), ("emit", bus_emit)],
+        );
         group(
             state,
             plugin,
@@ -410,7 +467,10 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
             "background",
             &[
                 ("keep_alive", api::astral_lua_background_keep_alive),
-                ("push_registered", api::astral_lua_background_push_registered),
+                (
+                    "push_registered",
+                    api::astral_lua_background_push_registered,
+                ),
             ],
         );
         group(
@@ -438,8 +498,18 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
                 ("storage", client_storage),
             ],
         );
-        group(state, plugin, "phoenix", &[("call", phoenix_call), ("methods", phoenix_methods)]);
-        group(state, plugin, "code", &[("highlight", api::astral_lua_code_highlight)]);
+        group(
+            state,
+            plugin,
+            "phoenix",
+            &[("call", phoenix_call), ("methods", phoenix_methods)],
+        );
+        group(
+            state,
+            plugin,
+            "code",
+            &[("highlight", api::astral_lua_code_highlight)],
+        );
         group(
             state,
             plugin,
@@ -454,7 +524,10 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
             state,
             plugin,
             "toml",
-            &[("decode", api::astral_lua_toml_decode), ("encode", api::astral_lua_toml_encode)],
+            &[
+                ("decode", api::astral_lua_toml_decode),
+                ("encode", api::astral_lua_toml_encode),
+            ],
         );
         group(
             state,
@@ -503,6 +576,7 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
             ],
         );
         lua::new_table(state);
+
         for (name, body) in [
             ("guild", api::astral_lua_discord_guild as CFunction),
             ("guilds", api::astral_lua_discord_guilds),
@@ -528,11 +602,14 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
         ] {
             function(state, plugin, name, body);
         }
+
         lua::new_table(state);
+
         for (name, value) in PERMISSIONS {
             lua::lua_pushinteger(state, value);
             lua::set_field(state, -2, name);
         }
+
         lua::set_field(state, -2, "permission");
         lua::set_field(state, -2, "discord");
         crate::enums::push_all(state);
@@ -545,6 +622,7 @@ pub(crate) fn install_api(plugin: *mut Plugin) {
 unsafe fn install_regex(state: *mut LuaState, plugin: *mut Plugin) {
     unsafe {
         lua::new_table(state);
+
         for (name, body) in [
             ("new", regex_new as CFunction),
             ("match", regex_match),
@@ -554,6 +632,7 @@ unsafe fn install_regex(state: *mut LuaState, plugin: *mut Plugin) {
         ] {
             function(state, plugin, name, body);
         }
+
         lua::lua_pushvalue(state, -1);
         lua::set_field(state, -2, "__index");
         lua::lua_pushvalue(state, -1);
@@ -564,6 +643,7 @@ unsafe fn install_regex(state: *mut LuaState, plugin: *mut Plugin) {
 
 pub(crate) fn install_require(plugin: *mut Plugin) {
     let state = unsafe { (*plugin).state() };
+
     unsafe {
         lua::new_table(state);
         lua::set_field(state, lua::REGISTRYINDEX, "astral.loaded");
@@ -571,5 +651,6 @@ pub(crate) fn install_require(plugin: *mut Plugin) {
         lua::lua_pushcclosure(state, require, 1);
         lua::lua_setglobal(state, c"require".as_ptr());
     }
+
     let _ = host::no_reference();
 }

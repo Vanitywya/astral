@@ -153,17 +153,20 @@ fn apply_fixes(changed: &[String]) -> Result<(), String> {
             .filter(|path| (fixer.affects)(path) && repo::exists(path))
             .cloned()
             .collect();
+
         if !files.is_empty() {
             println!("check --fix: {}", fixer.name);
             (fixer.fix)(&files)?;
         }
     }
+
     Ok(())
 }
 
 fn with_files(command: &str, base: &[&str], files: &[String]) -> Result<(), String> {
     let mut arguments = strings(base);
     arguments.extend(files.iter().cloned());
+
     repo::run(&repo::path(&[]), command, &arguments)
 }
 
@@ -275,20 +278,25 @@ pub fn plan<'a>(
     exists: impl Fn(&str) -> bool,
 ) -> Vec<(&'a Rule, Vec<String>)> {
     let mut plan = Vec::new();
+
     for rule in rules {
         let affected: Vec<&String> = changed.iter().filter(|path| (rule.affects)(path)).collect();
+
         if affected.is_empty() {
             continue;
         }
+
         let files: Vec<String> = affected
             .into_iter()
             .filter(|path| exists(path))
             .cloned()
             .collect();
+
         if !files.is_empty() || !rule.file_scoped {
             plan.push((rule, files));
         }
     }
+
     plan
 }
 
@@ -306,6 +314,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         .boolean("staged")
         .boolean("fix")
         .parse(arguments)?;
+
     let changed = if flags.flag("staged") {
         staged_files()?
     } else if flags.rest.is_empty() {
@@ -314,23 +323,30 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
             lint::run(&[])?;
             return test::run(&[]);
         };
+
         files
     } else {
         flags.rest.clone()
     };
+
     if flags.flag("fix") {
         apply_fixes(&changed)?;
     }
+
     let rules = rules();
     let plan = plan(&rules, &changed, repo::exists);
+
     if plan.is_empty() {
         println!("check: nothing to check");
         return Ok(());
     }
+
     let work = repo::scratch()?;
+
     for (rule, files) in plan {
         println!("check: {}", rule.name);
         (rule.run)(&files, &work.0).map_err(|error| format!("{}: {error}", rule.name))?;
     }
+
     Ok(())
 }

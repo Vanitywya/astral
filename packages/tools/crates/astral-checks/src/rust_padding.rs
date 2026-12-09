@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
+
 use syn::{
     Block, Expr, File, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, ItemMod, ItemTrait, Stmt,
     TraitItem, TraitItemFn,
@@ -232,6 +233,7 @@ pub fn missing(source: &str) -> Vec<usize> {
     };
 
     collector.visit_file(&file);
+
     collector.missing.into_iter().collect()
 }
 

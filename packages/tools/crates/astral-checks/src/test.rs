@@ -20,20 +20,24 @@ fn pluto_override(stem: &str) -> Option<std::path::PathBuf> {
 fn pluto_overrides_digest() -> Result<u64, String> {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
     for (_, file) in PLUTO_OVERRIDES {
         repo::read(&repo::path(&["packages", "lua", "src", "pluto", file]))?.hash(&mut hasher);
     }
+
     Ok(hasher.finish())
 }
 
 fn pluto_runner_sources() -> Result<Vec<std::path::PathBuf>, String> {
     let mut sources = Vec::new();
+
     for directory in [
         repo::path(&["vendor", "pluto", "src"]),
         repo::path(&["vendor", "pluto", "src", "vendor", "Soup", "soup"]),
     ] {
         let entries = std::fs::read_dir(&directory)
             .map_err(|error| format!("{}: {error}", directory.display()))?;
+
         for entry in entries.flatten() {
             let path = entry.path();
             let compiled = path.extension().is_some_and(|extension| extension == "cpp");
@@ -41,13 +45,17 @@ fn pluto_runner_sources() -> Result<Vec<std::path::PathBuf>, String> {
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
+
             if !compiled || stem == "luac" {
                 continue;
             }
+
             sources.push(pluto_override(&stem).unwrap_or(path));
         }
     }
+
     sources.sort();
+
     Ok(sources)
 }
 
@@ -59,6 +67,7 @@ fn compile_runner_object(source: &Path, object: &Path, optimization: &str) -> Re
         .arg(object)
         .status()
         .map_err(|error| format!("c++ for {}: {error}", source.display()))?;
+
     if status.success() {
         Ok(())
     } else {
@@ -84,9 +93,11 @@ pub fn build_pluto(optimization: &str) -> Result<String, String> {
         revision.trim(),
         pluto_overrides_digest()?
     ));
+
     if binary.exists() {
         return Ok(repo::text(&binary));
     }
+
     std::fs::create_dir_all(&directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
     let sources = pluto_runner_sources()?;
@@ -114,17 +125,22 @@ pub fn build_pluto(optimization: &str) -> Result<String, String> {
             .flat_map(|handle| handle.join().unwrap_or_default())
             .collect()
     });
+
     if let Some(failure) = failures.first() {
         return Err(failure.clone());
     }
+
     let mut arguments: Vec<String> = objects.iter().map(|object| repo::text(object)).collect();
     arguments.extend(strings(&["-o", &repo::text(&binary), "-lm", "-lresolv"]));
+
     if cfg!(target_os = "linux") {
         arguments.extend(strings(&["-ldl", "-lpthread"]));
     } else {
         arguments.push("-lreadline".into());
     }
+
     repo::run(&repo::path(&[]), "c++", &arguments)?;
+
     Ok(repo::text(&binary))
 }
 
@@ -133,6 +149,7 @@ fn enum_arguments(work: &Path) -> Result<[String; 2], String> {
     std::fs::write(&path, format!("return {}\n", crate::lua_enums::lua_table()))
         .map_err(|error| format!("Failed to write {}: {error}", path.display()))?;
     let preamble = repo::path(&["packages", "tools", "support", "enum-preamble.lua"]);
+
     Ok([repo::text(&preamble), repo::text(&path)])
 }
 
@@ -156,8 +173,10 @@ pub fn test_lua(work: &Path) -> Result<(), String> {
             prelude.clone(),
         ],
     )?;
+
     for folder in repo::all_plugin_folders()? {
         let manifest = signing::read_manifest(&folder)?;
+
         for test in crate::plugin_tests::tests_of(&folder) {
             repo::run(
                 &root,
@@ -172,27 +191,33 @@ pub fn test_lua(work: &Path) -> Result<(), String> {
             )?;
         }
     }
+
     Ok(())
 }
 
 pub fn test_signatures() -> Result<(), String> {
     let key = signing::public_key()?;
     let folders = repo::plugin_folders()?;
+
     for folder in &folders {
         signing::verify_plugin(folder, &key)?;
         signing::verify_bytecode(folder)?;
     }
+
     for folder in repo::internal_plugin_folders()? {
         signing::verify_bytecode(&folder)?;
     }
+
     for folder in repo::pack_folders()? {
         signing::verify_pack(&folder, &key)?;
     }
+
     signing::verify_catalog(&key)
 }
 
 fn test_locator(phoenix: &str) -> Result<(), String> {
     let image = std::fs::read(phoenix).map_err(|error| format!("{phoenix}: {error}"))?;
+
     astral_packaging::wire_probe::test_locator(&image)
 }
 
@@ -203,15 +228,19 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         .parse(arguments)?;
     let parts = lint::wanted_parts(&flags.get("only"))?;
     let work = repo::scratch()?;
+
     if parts.contains(&"rust") {
         lint::test_rust()?;
     }
+
     if parts.contains(&"native") {
         let phoenix = flags.get("phoenix");
+
         if !phoenix.is_empty() {
             test_locator(&phoenix)?;
         }
     }
+
     if parts.contains(&"lua") {
         test_lua(&work.0)?;
         let running = crate::stand_in::run_stand_in(&work.0.join("stand-in"), "")?;
@@ -220,5 +249,6 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         astral_release::readme::test()?;
         astral_release::catalog::test()?;
     }
+
     Ok(())
 }

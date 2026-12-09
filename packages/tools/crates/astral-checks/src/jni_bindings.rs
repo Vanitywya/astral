@@ -4,6 +4,7 @@ use astral_tools_support::repo;
 const NATIVE_SOURCES: &str = "packages/android/native/src";
 const NATIVE_JAVA: &str = "packages/android/module/src/main/java/app/astral/android/Native.java";
 const EXPORT_PREFIX: &str = "pub extern \"system\" fn Java_app_astral_android_Native_";
+
 const JAVA_KEYWORDS: [&str; 50] = [
     "abstract",
     "assert",
@@ -67,6 +68,7 @@ pub struct Export {
 fn base_type(rust: &str) -> &str {
     let rust = rust.trim();
     let rust = rust.rsplit("::").next().unwrap_or(rust);
+
     rust.split('<').next().unwrap_or(rust).trim()
 }
 
@@ -109,23 +111,28 @@ pub fn camel_case(name: &str) -> String {
         .split('_')
         .filter(|word| !word.is_empty());
     let mut result = words.next().unwrap_or("value").to_owned();
+
     for word in words {
         let mut characters = word.chars();
+
         if let Some(first) = characters.next() {
             result.extend(first.to_uppercase());
             result.push_str(characters.as_str());
         }
     }
+
     result
 }
 
 fn closing_parenthesis(text: &str) -> Option<usize> {
     let mut depth = 0usize;
+
     for (index, character) in text.char_indices() {
         match character {
             '(' => depth += 1,
             ')' => {
                 depth = depth.checked_sub(1)?;
+
                 if depth == 0 {
                     return Some(index);
                 }
@@ -133,6 +140,7 @@ fn closing_parenthesis(text: &str) -> Option<usize> {
             _ => {}
         }
     }
+
     None
 }
 
@@ -164,34 +172,42 @@ fn export_at(source: &str) -> Result<Export, String> {
     let mut parameters = split_parameters(&source[open + 1..close])
         .into_iter()
         .peekable();
+
     if parameters
         .next_if(|(_, rust)| base_type(rust) == "JNIEnv")
         .is_none()
     {
         return Err(format!("{name} does not take JNIEnv first"));
     }
+
     parameters.next_if(|(_, rust)| base_type(rust) == "JClass");
     let mut java = Vec::new();
+
     for (index, (pattern, rust)) in parameters.enumerate() {
         let label = if pattern.trim_start_matches('_').is_empty() {
             format!("unused{index}")
         } else {
             camel_case(&pattern)
         };
+
         if JAVA_KEYWORDS.contains(&label.as_str()) {
             return Err(format!(
                 "{name} names a parameter {label}, a Java keyword; rename it"
             ));
         }
+
         java.push((label, parameter_type(&rust)?.to_owned()));
     }
+
     let tail = source[close + 1..].trim_start();
+
     let returns = match tail.strip_prefix("->") {
         Some(rest) => {
             Some(return_type(&name, rest.split('{').next().unwrap_or_default())?.to_owned())
         }
         None => None,
     };
+
     Ok(Export {
         name,
         parameters: java,
@@ -214,6 +230,7 @@ pub fn render(exports: &[Export]) -> String {
         "    private Native() {}".to_owned(),
         String::new(),
     ];
+
     for export in exports {
         let parameters: Vec<String> = export
             .parameters
@@ -227,8 +244,10 @@ pub fn render(exports: &[Export]) -> String {
             parameters.join(", ")
         ));
     }
+
     lines.push("}".to_owned());
     lines.push(String::new());
+
     lines.join(
         "
 ",
@@ -245,28 +264,36 @@ pub fn generated() -> Result<String, String> {
         .collect();
     files.sort();
     let mut all = Vec::new();
+
     for file in files {
         let source = std::fs::read_to_string(&file)
             .map_err(|error| format!("{}: {error}", file.display()))?;
         all.extend(exports(&source).map_err(|error| format!("{}: {error}", file.display()))?);
     }
+
     all.sort_by(|left, right| left.name.cmp(&right.name));
+
     Ok(render(&all))
 }
 
 pub fn check() -> Result<(), String> {
     let current = std::fs::read_to_string(repo::path(&[NATIVE_JAVA])).unwrap_or_default();
+
     if current == generated()? {
         return Ok(());
     }
+
     Err(format!("{NATIVE_JAVA} is stale: run cargo astral jni"))
 }
 
 pub fn run(arguments: &[String]) -> Result<(), String> {
     let flags = Flags::new("jni").boolean("check").parse(arguments)?;
+
     if flags.flag("check") {
         return check();
     }
+
     let path = repo::path(&[NATIVE_JAVA]);
+
     std::fs::write(&path, generated()?).map_err(|error| format!("{}: {error}", path.display()))
 }

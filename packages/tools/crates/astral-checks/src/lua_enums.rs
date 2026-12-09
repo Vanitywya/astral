@@ -58,6 +58,7 @@ fn blocks() -> Vec<(String, Vec<(String, String)>)> {
             .collect();
         ((*name).to_owned(), members)
     });
+
     strings.chain(numbers).collect()
 }
 
@@ -72,6 +73,7 @@ pub fn lua_table() -> String {
             format!("\t{name} = {{\n{lines}\t}},\n")
         })
         .collect();
+
     format!("{{\n{entries}}}")
 }
 
@@ -109,6 +111,7 @@ fn replace_between(
         .find(end)
         .map(|offset| from + offset)
         .ok_or_else(|| format!("the SDK has no {end:?}"))?;
+
     Ok(format!("{}{replacement}{}", &source[..from], &source[to..]))
 }
 
@@ -124,6 +127,7 @@ pub fn rendered_sdk(source: &str) -> Result<String, String> {
         SECTION_END,
         &section,
     )?;
+
     replace_between(
         &with_section,
         &format!("astral.{first} = {first}\n"),
@@ -136,14 +140,17 @@ pub fn sync_sdk(check: bool) -> Result<(), String> {
     let path = repo::path(&SDK);
     let source = repo::read(&path)?;
     let rendered = rendered_sdk(&source)?;
+
     if rendered == source {
         return Ok(());
     }
+
     if check {
         return Err(
             "the SDK enums differ from packages/types/src/enums.rs; run astral sdk enums".into(),
         );
     }
+
     std::fs::write(&path, rendered)
         .map_err(|error| format!("Failed to write {}: {error}", path.display()))
 }
@@ -156,6 +163,7 @@ fn values() -> BTreeMap<&'static str, Vec<(&'static str, &'static str)>> {
 
 fn suggestions(enums: &[&str], value: &str) -> Vec<String> {
     let known = values();
+
     enums
         .iter()
         .filter_map(|name| {
@@ -178,13 +186,16 @@ pub fn findings(source: &str) -> Vec<Finding> {
         Regex::new(r#"\b([a-z_]+)\s*(?:=|==|~=)\s*"([a-z_.]+)""#).expect("assignment pattern");
     let call = Regex::new(r#"(astral\.[a-z_.]+)\(\s*"([a-z_.]+)""#).expect("call pattern");
     let mut found = Vec::new();
+
     for (index, line) in source.lines().enumerate() {
         for capture in assignment.captures_iter(line) {
             let Some((_, enums)) = FIELD_ENUMS.iter().find(|(field, _)| *field == &capture[1])
             else {
                 continue;
             };
+
             let suggestions = suggestions(enums, &capture[2]);
+
             if !suggestions.is_empty() {
                 found.push(Finding {
                     line: index + 1,
@@ -193,6 +204,7 @@ pub fn findings(source: &str) -> Vec<Finding> {
                 });
             }
         }
+
         for capture in call.captures_iter(line) {
             let Some((_, enum_name)) = CALL_ENUMS
                 .iter()
@@ -200,7 +212,9 @@ pub fn findings(source: &str) -> Vec<Finding> {
             else {
                 continue;
             };
+
             let suggestions = suggestions(&[enum_name], &capture[2]);
+
             if !suggestions.is_empty() {
                 found.push(Finding {
                     line: index + 1,
@@ -210,19 +224,23 @@ pub fn findings(source: &str) -> Vec<Finding> {
             }
         }
     }
+
     found
 }
 
 pub fn fixed(source: &str) -> String {
     let mut lines: Vec<String> = source.split('\n').map(str::to_owned).collect();
+
     for finding in findings(source) {
         let [member] = finding.suggestions.as_slice() else {
             continue;
         };
+
         if let Some(line) = lines.get_mut(finding.line - 1) {
             *line = line.replacen(&format!("{:?}", finding.literal), member, 1);
         }
     }
+
     lines.join("\n")
 }
 

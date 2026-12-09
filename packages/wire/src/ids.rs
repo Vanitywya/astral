@@ -24,10 +24,17 @@ pub unsafe extern "C" fn astral_wire_note_pressed_identifier(text: *const u8, le
     if text.is_null() {
         return;
     }
+
     let identifier = unsafe { core::slice::from_raw_parts(text, length) };
-    if let Some(channel) = identifier.strip_prefix(b"navigation.channel:").map(parse_id).filter(|id| *id != 0) {
+
+    if let Some(channel) = identifier
+        .strip_prefix(b"navigation.channel:")
+        .map(parse_id)
+        .filter(|id| *id != 0)
+    {
         PRESSED_CHANNEL.store(channel, Ordering::Relaxed);
     }
+
     if identifier.starts_with(crate::identifiers::STICKER_BUTTON_PREFIX.as_bytes()) {
         remember_press(&String::from_utf8_lossy(identifier));
     }
@@ -55,16 +62,24 @@ pub unsafe extern "C" fn wire_avatar_user(text: *const u8, length: usize) -> u64
     if text.is_null() {
         return 0;
     }
+
     avatar_user(unsafe { core::slice::from_raw_parts(text, length) })
 }
 
 #[unsafe(export_name = "wirePrefixed")]
-pub unsafe extern "C" fn wire_prefixed(text: *const u8, length: usize, prefix: *const c_char, suffix: *mut u64) -> c_int {
+pub unsafe extern "C" fn wire_prefixed(
+    text: *const u8,
+    length: usize,
+    prefix: *const c_char,
+    suffix: *mut u64,
+) -> c_int {
     if text.is_null() || prefix.is_null() || suffix.is_null() {
         return 0;
     }
+
     let text = unsafe { core::slice::from_raw_parts(text, length) };
     let id = prefixed(text, unsafe { CStr::from_ptr(prefix) }.to_bytes()).unwrap_or(0);
     unsafe { *suffix = id };
+
     c_int::from(id != 0)
 }

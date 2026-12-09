@@ -11,10 +11,12 @@ use astral_tools_support::repo::{self, strings};
 
 const API_LEVEL: &str = "28";
 const NATIVE_LIBRARY: &str = "libastral.so";
+
 const ABIS: [(&str, &str); 2] = [
     ("arm64-v8a", "aarch64-linux-android"),
     ("x86_64", "x86_64-linux-android"),
 ];
+
 const USAGE: &str = "usage: astral android <command>
   build [--abi <abi>] [--native <directory>] [--output <directory>] [--patcher <LSPatch.jar> <Discord APK>...]
   deploy --device <adb serial> --mode <module|sideload> <APK>...
@@ -22,9 +24,12 @@ const USAGE: &str = "usage: astral android <command>
   stub [--java-home <JDK>]
   tools [--output <directory>]
   version [--channel alpha]";
+
 const TRACKER: &str = "https://tracker.vendetta.rocks/tracker";
+
 const DISCORD_CERTIFICATE: &str =
     "3c39d23cf9367849a5c699395647fe0e5bfea5a1f1f40d8c717ddc70f8bfa113";
+
 const MAXIMUM_APK: u64 = 512 << 20;
 pub const SCAN_SPLITS: [&str; 2] = ["base", "config.arm64_v8a"];
 const INSTALL_SPLITS: [&str; 4] = ["base", "config.arm64_v8a", "config.xxhdpi", "config.en"];
@@ -35,6 +40,7 @@ pub fn ndk_toolchain(explicit: &str) -> Result<PathBuf, String> {
     } else {
         "linux-x86_64"
     };
+
     let mut candidates = vec![
         explicit.to_owned(),
         environment("ANDROID_NDK_HOME"),
@@ -44,6 +50,7 @@ pub fn ndk_toolchain(explicit: &str) -> Result<PathBuf, String> {
         files::glob(&PathBuf::from(environment("HOME")).join("Library/Android/sdk/ndk/*"));
     installed.reverse();
     candidates.extend(installed.iter().map(|path| repo::text(path)));
+
     candidates
         .into_iter()
         .filter(|candidate| !candidate.is_empty())
@@ -84,6 +91,7 @@ fn compiler_environment(toolchain: &Path, triple: &str) -> Vec<(String, String)>
     let compiler = repo::text(&toolchain.join(format!("{triple}{API_LEVEL}-clang")));
     let cxx = repo::text(&toolchain.join(format!("{triple}{API_LEVEL}-clang++")));
     let archiver = repo::text(&toolchain.join("llvm-ar"));
+
     vec![
         (target_variable("CC", triple), compiler.clone()),
         (target_variable("CXX", triple), cxx),
@@ -104,9 +112,11 @@ pub fn build_natives(
         .collect();
     environment.push(("ASTRAL_VERSION".into(), version));
     environment.push(("ASTRAL_COMMIT".into(), commit()));
+
     if let Some(flags) = crate::pgo::release_rustflags() {
         environment.push(("RUSTFLAGS".into(), flags));
     }
+
     let profile = repo::rust_profile();
     let mut arguments = strings(&[
         "build",
@@ -116,14 +126,17 @@ pub fn build_natives(
         "-p",
         "astral-android",
     ]);
+
     for (_, triple) in targets {
         arguments.extend(strings(&["--target", triple]));
     }
+
     let borrowed: Vec<(&str, &str)> = environment
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
     repo::run_with_env(&repo::path(&[]), &borrowed, "cargo", &arguments)?;
+
     targets
         .iter()
         .map(|(abi, triple)| {
@@ -155,14 +168,17 @@ pub fn core(arguments: &[String]) -> Result<(), String> {
         .parse(arguments)?;
     let toolchain = ndk_toolchain(&flags.get("ndk"))?;
     let targets = wanted_abis(&flags.get("abi"));
+
     for (_, library) in build_natives(&toolchain, &targets, Path::new(&flags.get("output")))? {
         println!("{}", library.display());
     }
+
     Ok(())
 }
 
 pub fn java_home(explicit: &str) -> Result<PathBuf, String> {
     let mut candidates = vec![explicit.to_owned(), environment("JAVA_HOME")];
+
     if explicit.is_empty() {
         let mut cached = files::glob(
             &PathBuf::from(environment("HOME")).join("Library/Caches/unbound/jdk/*/Contents/Home"),
@@ -170,39 +186,48 @@ pub fn java_home(explicit: &str) -> Result<PathBuf, String> {
         cached.reverse();
         candidates.extend(cached.iter().map(|path| repo::text(path)));
     }
+
     for candidate in candidates {
         if !candidate.is_empty() && Path::new(&candidate).join("bin/java").exists() {
             return std::fs::canonicalize(&candidate).map_err(|error| error.to_string());
         }
+
         if !explicit.is_empty() {
             break;
         }
     }
+
     Err("no Java runtime; pass --java-home or set JAVA_HOME to a JDK 21 installation".into())
 }
 
 pub fn apk_inputs(paths: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut inputs: Vec<PathBuf> = Vec::new();
+
     for input in paths {
         let absolute = std::fs::canonicalize(input).map_err(|error| format!("{input}: {error}"))?;
         let apk = absolute
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("apk"));
+
         if !absolute.is_file() || !apk || inputs.contains(&absolute) {
             return Err(format!("expected distinct APK files: {input}"));
         }
+
         inputs.push(absolute);
     }
+
     Ok(inputs)
 }
 
 fn native_libraries(prebuilt: &str, only: &str) -> Result<Vec<(String, PathBuf)>, String> {
     let wanted = wanted_abis(only);
+
     if !prebuilt.is_empty() {
         return wanted
             .iter()
             .map(|(abi, _)| {
                 let library = PathBuf::from(prebuilt).join(abi).join(NATIVE_LIBRARY);
+
                 if library.is_file() {
                     Ok(((*abi).to_owned(), library))
                 } else {
@@ -211,8 +236,10 @@ fn native_libraries(prebuilt: &str, only: &str) -> Result<Vec<(String, PathBuf)>
             })
             .collect();
     }
+
     let toolchain = ndk_toolchain("")?;
     let directory = repo::path(&["packages", "android", "build", "native"]);
+
     build_natives(&toolchain, &wanted, &directory)
 }
 
@@ -225,21 +252,26 @@ fn build(arguments: &[String]) -> Result<(), String> {
         .string("patcher", "")
         .parse(arguments)?;
     let inputs = apk_inputs(&flags.rest)?;
+
     if flags.get("patcher").is_empty() != inputs.is_empty() {
         return Err("pass --patcher and the Discord base APK with its splits together".into());
     }
+
     let natives = native_libraries(&flags.get("native"), &flags.get("abi"))?;
     std::fs::create_dir_all(flags.get("output")).map_err(|error| error.to_string())?;
     let output = std::fs::canonicalize(flags.get("output")).map_err(|error| error.to_string())?;
     let release_module = crate::android_module::build(&natives, &output)?;
+
     if inputs.is_empty() {
         println!("{}", release_module.display());
         return Ok(());
     }
+
     let jar = std::fs::canonicalize(flags.get("patcher")).map_err(|error| error.to_string())?;
     let runtime = astral_packaging::apk_patcher::runtime(&jar)?;
     let module = sideload_module(&natives, &output)?;
     let mut opened = false;
+
     for input in &inputs {
         let name = input
             .file_name()
@@ -248,6 +280,7 @@ fn build(arguments: &[String]) -> Result<(), String> {
             .into_owned();
         let target = output.join("sideload").join(&name);
         files::copy(input, &target)?;
+
         if !is_config_split(&name) {
             astral_packaging::apk_patcher::embed_loader(
                 &target,
@@ -256,15 +289,19 @@ fn build(arguments: &[String]) -> Result<(), String> {
                 &runtime,
             )?;
         }
+
         opened |= open_phoenix_access(&target)?;
         register_link_scheme(&target)?;
         astral_packaging::apk_patcher::seal(&target, &runtime)?;
         println!("{}", target.display());
     }
+
     let _ = std::fs::remove_dir_all(output.join("sideload-module"));
+
     if !opened {
         return Err("no split carried the Phoenix host; the access gate was not opened".into());
     }
+
     Ok(())
 }
 
@@ -274,12 +311,14 @@ fn sideload_module(natives: &[(String, PathBuf)], output: &Path) -> Result<PathB
         .filter(|(abi, _)| abi == astral_packaging::apk_patcher::SIDELOAD_ABI)
         .cloned()
         .collect();
+
     if arm64.is_empty() {
         return Err(format!(
             "the patched APKs need the {} library",
             astral_packaging::apk_patcher::SIDELOAD_ABI
         ));
     }
+
     crate::android_module::build(&arm64, &output.join("sideload-module"))
 }
 
@@ -289,15 +328,20 @@ fn deploy(arguments: &[String]) -> Result<(), String> {
         .string("mode", "")
         .parse(arguments)?;
     let (serial, mode) = (flags.get("device"), flags.get("mode"));
+
     if serial.is_empty() || (mode != "module" && mode != "sideload") || flags.rest.is_empty() {
         return Err(USAGE.into());
     }
+
     let inputs = apk_inputs(&flags.rest)?;
+
     if mode == "module" && inputs.len() != 1 {
         return Err("module deployment takes exactly one astral module APK".into());
     }
+
     let device = adb::open(&serial)?;
     device.install_multiple(&inputs, "-r")?;
+
     if mode == "module" {
         for command in [
             "sh /data/adb/modules/zygisk_vector/cli modules enable app.astral.android",
@@ -306,7 +350,9 @@ fn deploy(arguments: &[String]) -> Result<(), String> {
             device.root_shell(command)?;
         }
     }
+
     device.shell("am force-stop com.discord")?;
+
     device
         .shell("monkey -p com.discord -c android.intent.category.LAUNCHER 1")
         .map(|_| ())
@@ -317,6 +363,7 @@ fn tracker_get(url: &str) -> Result<ureq::Response, String> {
         .timeout(Duration::from_secs(600))
         .build();
     let mut last = String::new();
+
     for attempt in 1..=4u64 {
         match agent.get(url).call() {
             Ok(response) => return Ok(response),
@@ -328,10 +375,12 @@ fn tracker_get(url: &str) -> Result<ureq::Response, String> {
             }
             Err(error) => last = error.to_string(),
         }
+
         if attempt < 4 {
             std::thread::sleep(Duration::from_secs(attempt * attempt * 5));
         }
     }
+
     Err(last)
 }
 
@@ -347,6 +396,7 @@ fn version_code(channel: &str) -> Result<i64, String> {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+
     latest
         .get(channel)
         .and_then(Value::as_i64)
@@ -373,14 +423,17 @@ fn download_split(code: i64, split: &str, directory: &Path) -> Result<PathBuf, S
         .take(MAXIMUM_APK + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
+
     if bytes.len() as u64 > MAXIMUM_APK {
         return Err(format!(
             "Discord {code} {split} is larger than {} MiB",
             MAXIMUM_APK >> 20
         ));
     }
+
     let destination = directory.join(format!("{split}.apk"));
     std::fs::write(&destination, bytes).map_err(|error| error.to_string())?;
+
     Ok(destination)
 }
 
@@ -388,6 +441,7 @@ pub fn build_tool(name: &str) -> Result<String, String> {
     if let Ok(path) = repo::output(&repo::path(&[]), "which", &strings(&[name])) {
         return Ok(path.trim().to_owned());
     }
+
     for root in [
         environment("ANDROID_HOME"),
         environment("ANDROID_SDK_ROOT"),
@@ -400,6 +454,7 @@ pub fn build_tool(name: &str) -> Result<String, String> {
             return Ok(repo::text(&found));
         }
     }
+
     Err(format!(
         "{name} was not found; install Android build-tools or put {name} on PATH"
     ))
@@ -414,6 +469,7 @@ fn verify_apk(apk: &Path) -> Result<(), String> {
     let bytes = std::fs::read(apk).map_err(|error| format!("{name}: {error}"))?;
     let digests = astral_packaging::apk_signing::verify(&bytes)
         .map_err(|error| format!("{name} does not verify: {error}"))?;
+
     if digests.iter().any(|digest| digest == DISCORD_CERTIFICATE) {
         Ok(())
     } else {
@@ -426,29 +482,35 @@ fn verify_apk(apk: &Path) -> Result<(), String> {
 
 pub fn apk_cache(code: i64) -> PathBuf {
     let explicit = environment("ASTRAL_APK_CACHE");
+
     let root = if explicit.is_empty() {
         crate::android_module::tools_cache().with_file_name("discord-apks")
     } else {
         PathBuf::from(explicit)
     };
+
     root.join(code.to_string())
 }
 
 fn cached_split(code: i64, split: &str, directory: &Path) -> Result<PathBuf, String> {
     let cached = apk_cache(code).join(format!("{split}.apk"));
     let destination = directory.join(format!("{split}.apk"));
+
     if cached.is_file() && verify_apk(&cached).is_ok() {
         files::copy(&cached, &destination)?;
         return Ok(destination);
     }
+
     let downloaded = download_split(code, split, directory)?;
     verify_apk(&downloaded)?;
+
     if let Some(parent) = cached.parent()
         && std::fs::create_dir_all(parent).is_ok()
         && let Err(error) = files::copy(&downloaded, &cached)
     {
         eprintln!("Failed to cache Discord {code} {split}: {error}");
     }
+
     Ok(downloaded)
 }
 
@@ -462,6 +524,7 @@ pub fn download_apks(
         .iter()
         .map(|split| cached_split(code, split, directory))
         .collect::<Result<Vec<_>, String>>()?;
+
     Ok((code, apks))
 }
 
@@ -478,9 +541,11 @@ fn download(arguments: &[String]) -> Result<(), String> {
         "Discord {} {code}, signed by Discord:",
         flags.get("channel")
     );
+
     for apk in apks {
         println!("{}", apk.display());
     }
+
     Ok(())
 }
 
@@ -489,6 +554,7 @@ fn version(arguments: &[String]) -> Result<(), String> {
         .string("channel", "alpha")
         .parse(arguments)?;
     println!("{}", version_code(&flags.get("channel"))?);
+
     Ok(())
 }
 
@@ -499,6 +565,7 @@ fn stub(arguments: &[String]) -> Result<(), String> {
     let java = java_home(&flags.get("java-home"))?;
     let dex = crate::android_module::build_stub(&java)?;
     println!("{}", dex.display());
+
     Ok(())
 }
 
@@ -507,6 +574,7 @@ fn tools(arguments: &[String]) -> Result<(), String> {
     let flags = Flags::new("android tools")
         .string("output", &default)
         .parse(arguments)?;
+
     crate::android_module::prefetch(std::path::Path::new(&flags.get("output")))
 }
 
@@ -526,9 +594,11 @@ const MODULE_PACKAGE: &str = "app.astral.android";
 
 fn open_phoenix_access(apk: &std::path::Path) -> Result<bool, String> {
     let mut archive = astral_packaging::ipa_archive::Ipa::open(apk)?;
+
     let Some(entry) = astral_packaging::phoenix::android_access_gate_entry(&mut archive)? else {
         return Ok(false);
     };
+
     astral_packaging::ipa_archive::rewrite(
         apk,
         "phoenix-access",
@@ -544,6 +614,7 @@ fn open_phoenix_access(apk: &std::path::Path) -> Result<bool, String> {
         Vec::new(),
     )?;
     println!("opened Phoenix's access gate in {}", apk.display());
+
     Ok(true)
 }
 
@@ -556,15 +627,19 @@ fn register_link_scheme(apk: &std::path::Path) -> Result<(), String> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
+
     if is_config_split(name) {
         return Ok(());
     }
+
     let manifest = astral_packaging::ipa_archive::Ipa::open(apk)?.read(MANIFEST)?;
+
     let Some(patched) =
         astral_packaging::axml::add_scheme_filter(&manifest, LINK_ACTIVITY, LINK_SCHEME)?
     else {
         return Ok(());
     };
+
     astral_packaging::ipa_archive::rewrite(
         apk,
         "link-scheme",
@@ -579,6 +654,7 @@ fn register_link_scheme(apk: &std::path::Path) -> Result<(), String> {
         Vec::new(),
     )?;
     println!("registered {LINK_SCHEME}:// links in {}", apk.display());
+
     Ok(())
 }
 

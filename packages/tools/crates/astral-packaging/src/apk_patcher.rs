@@ -17,8 +17,10 @@ const SIGNATURE_BYPASS_LEVEL: u8 = 2;
 const KEYSTORE: &str = "assets/keystore";
 const KEY_ALIAS: &str = "key0";
 const KEY_PASSWORD: &str = "123456";
+
 const SUPPORTED_LOADER_SHA256: &str =
     "16f544f449bb75e3147886314a5c3f66b0ef7da53e1e07715efbcbd77bbb70ac";
+
 const LOADER_CONFIG: &str = r#"{"API_CODE":102,"VERSION_CODE":487,"VERSION_NAME":"1.2","CORE_VERSION_CODE":7306,"CORE_VERSION_NAME":"canary-3106","CORE_VERSION_HASH":"e00c5c5038bbcc14e0b382ab893301d6993e6989"}"#;
 pub const SIDELOAD_ABI: &str = "arm64-v8a";
 const FILE_MODE: u32 = 0o644;
@@ -34,12 +36,14 @@ pub fn runtime(jar: &Path) -> Result<Runtime, String> {
     let mut archive = Ipa::open(jar)?;
     let loader = archive.read(&format!("{ASSETS}loader.dex"))?;
     let digest = format!("{:x}", Sha256::digest(&loader));
+
     if digest != SUPPORTED_LOADER_SHA256 {
         return Err(format!(
             "{} is not LSPatch 1.2 (487); its loader.dex hashes to {digest}",
             jar.display()
         ));
     }
+
     let library = format!("{ASSETS}so/{SIDELOAD_ABI}/liblspatch.so");
     let libraries = vec![(library.clone(), archive.read(&library)?)];
     let entry = java_keystore::private_key(&archive.read(KEYSTORE)?, KEY_ALIAS, KEY_PASSWORD)?;
@@ -48,6 +52,7 @@ pub fn runtime(jar: &Path) -> Result<Runtime, String> {
         .into_iter()
         .next()
         .ok_or("the LSPatch key has no certificate")?;
+
     Ok(Runtime {
         metaloader: archive.read(&format!("{ASSETS}metaloader.dex"))?,
         loader,
@@ -69,6 +74,7 @@ pub fn config_json(original_signature: &str, original_factory: Option<&str>) -> 
             )
         })
         .unwrap_or_default();
+
     format!(
         r#"{{"useManager":false,"debuggable":false,"sigBypassLevel":{SIGNATURE_BYPASS_LEVEL},"originalSignature":"{original_signature}",{factory}"injectDex":false,"addedPermissions":[],"injectDocumentsProvider":false,"lspConfig":{LOADER_CONFIG}}}"#
     )
@@ -87,6 +93,7 @@ pub fn loader_manifest(
     )?;
     let config = config_json(original_signature, previous.as_deref());
     let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &config);
+
     Ok((
         axml::add_meta_data(&replaced, CONFIG_META_DATA, &encoded)?,
         config,
@@ -135,6 +142,7 @@ pub fn embed_loader(
             .iter()
             .map(|(name, data)| addition(name.clone(), data.clone())),
     );
+
     archive::rewrite(
         apk,
         "loader",
@@ -170,6 +178,7 @@ fn strip_jar_signature(apk: &Path) -> Result<(), String> {
     {
         return Ok(());
     }
+
     archive::rewrite(
         apk,
         "jar-signature",
@@ -192,6 +201,7 @@ pub fn seal(apk: &Path, runtime: &Runtime) -> Result<(), String> {
     let has_origin = Ipa::open(apk)?.has(&nested);
     let aligned = zip_align::align_linked(&unsigned, has_origin.then_some(nested.as_str()))?;
     let signed = apk_signing::sign_v2(&aligned, &runtime.key)?;
+
     std::fs::write(apk, signed)
         .map_err(|error| format!("Failed to write {}: {error}", apk.display()))
 }

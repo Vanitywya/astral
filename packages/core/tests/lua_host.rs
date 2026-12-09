@@ -8,11 +8,16 @@ use astral_core::lua::host::http::{HttpRequest, HttpResponse};
 use astral_core::lua::host::{self as lua_host, events, http, nodes, ui};
 use astral_core::support::sqlite_api::{self as sqlite, Database};
 use astral_core::wire::abi::{
-    AstralNodePatch, AstralPatchTarget, PATCH_BACKGROUND, PATCH_HIDDEN, PATCH_PADDING, PATCH_RADIUS, PATCH_REVERSE, PATCH_SIZE_SCALE,
+    AstralNodePatch, AstralPatchTarget, PATCH_BACKGROUND, PATCH_HIDDEN, PATCH_PADDING,
+    PATCH_RADIUS, PATCH_REVERSE, PATCH_SIZE_SCALE,
 };
-use astral_core::wire::decorate::{AstralDecorationContext, AstralMessageBackgroundContext, AstralMessageBackgroundStyle, AstralTag};
+use astral_core::wire::decorate::{
+    AstralDecorationContext, AstralMessageBackgroundContext, AstralMessageBackgroundStyle,
+    AstralTag,
+};
 use astral_core::wire::insert::{
-    AstralInsertNode, INSERT_CAPACITY, INSERT_FOLLOW_SURFACE, INSERT_FOLLOW_TEXT, INSERT_IMAGE, INSERT_NATIVE, INSERT_SLIDER, INSERT_TEXT,
+    AstralInsertNode, INSERT_CAPACITY, INSERT_FOLLOW_SURFACE, INSERT_FOLLOW_TEXT, INSERT_IMAGE,
+    INSERT_NATIVE, INSERT_SLIDER, INSERT_TEXT,
 };
 use astral_core::wire::message_menu::AstralMenuEntry;
 use serde_json::{Value, json};
@@ -26,12 +31,18 @@ const HOLD_ATTEMPTS: usize = 200;
 const HOLD_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
 fn plugin(root: &Path, folder: &str, manifest: &str, main: &str) {
-    write(&root.join("plugins").join(folder).join("manifest.toml"), manifest);
+    write(
+        &root.join("plugins").join(folder).join("manifest.toml"),
+        manifest,
+    );
     write(&root.join("plugins").join(folder).join("main.lua"), main);
 }
 
 fn manifest(identifier: &str, permissions: &[&str]) -> String {
-    let permissions: Vec<String> = permissions.iter().map(|permission| format!("'{permission}'")).collect();
+    let permissions: Vec<String> = permissions
+        .iter()
+        .map(|permission| format!("'{permission}'"))
+        .collect();
     format!(
         "id = '{identifier}'\nname = '{identifier}'\nversion = '1.0'\nmain = 'main.lua'\npermissions = [{}]\n",
         permissions.join(", ")
@@ -39,11 +50,14 @@ fn manifest(identifier: &str, permissions: &[&str]) -> String {
 }
 
 fn c_text(text: &[c_char]) -> String {
-    unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy().into_owned()
+    unsafe { CStr::from_ptr(text.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn number(text: &str) -> u64 {
-    text.parse().unwrap_or_else(|_| panic!("not a request id: {text}"))
+    text.parse()
+        .unwrap_or_else(|_| panic!("not a request id: {text}"))
 }
 
 fn last<T: Clone>(record: &Arc<Mutex<Vec<T>>>) -> Option<T> {
@@ -51,7 +65,10 @@ fn last<T: Clone>(record: &Arc<Mutex<Vec<T>>>) -> Option<T> {
 }
 
 fn push<T: Send + 'static>(record: &Arc<Mutex<Vec<T>>>, value: T) {
-    record.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(value);
+    record
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(value);
 }
 
 fn network_requests(work: &Path) {
@@ -59,7 +76,10 @@ fn network_requests(work: &Path) {
     plugin(
         &root,
         "network",
-        &manifest("astral.network-test", &["network", "storage", "discord.api"]),
+        &manifest(
+            "astral.network-test",
+            &["network", "storage", "discord.api"],
+        ),
         "local request = astral.net.request({ url = 'https://example.com/api', method = 'patch', timeout_ms = 30000, headers = { accept = 'application/json' }, body = 'request body' }, function(response) astral.storage.set('response', response) end)\nastral.storage.set('initial', request)\n",
     );
     plugin(
@@ -71,7 +91,10 @@ fn network_requests(work: &Path) {
     let (submitted, cancelled) = (recorder::<(u64, Value)>(), recorder::<u64>());
     let record = submitted.clone();
     on("networkRequest", move |arguments| {
-        push(&record, (arguments[0].as_u64().unwrap_or(0), arguments[1].clone()));
+        push(
+            &record,
+            (arguments[0].as_u64().unwrap_or(0), arguments[1].clone()),
+        );
         Value::Null
     });
     let record = cancelled.clone();
@@ -82,7 +105,10 @@ fn network_requests(work: &Path) {
     let discord = recorder::<(u64, Value)>();
     let record = discord.clone();
     on("discordRequest", move |arguments| {
-        push(&record, (arguments[0].as_u64().unwrap_or(0), arguments[1].clone()));
+        push(
+            &record,
+            (arguments[0].as_u64().unwrap_or(0), arguments[1].clone()),
+        );
         Value::Null
     });
     start_host(&root, developer_settings(&root), None);
@@ -93,11 +119,17 @@ fn network_requests(work: &Path) {
         (Some("PATCH"), Some(30_000))
     );
     assert_eq!(
-        (options["body"].as_str(), options["headers"]["accept"].as_str()),
+        (
+            options["body"].as_str(),
+            options["headers"]["accept"].as_str()
+        ),
         (Some("request body"), Some("application/json"))
     );
     assert_eq!(
-        eval("astral.network-test", "return astral.storage.get('initial')"),
+        eval(
+            "astral.network-test",
+            "return astral.storage.get('initial')"
+        ),
         first.to_string()
     );
     lua_host::complete_network_request(
@@ -115,9 +147,15 @@ fn network_requests(work: &Path) {
         "astral.network-test",
         "return astral.net.request({ url = 'https://example.com/invalid-json' }, function(response) astral.storage.set('invalid_json', response.json) end)",
     ));
-    lua_host::complete_network_request(invalid, &json!({"status": 200, "ok": true, "body": "not json"}));
+    lua_host::complete_network_request(
+        invalid,
+        &json!({"status": 200, "ok": true, "body": "not json"}),
+    );
     assert_eq!(
-        eval("astral.network-test", "return astral.storage.get('invalid_json') == nil"),
+        eval(
+            "astral.network-test",
+            "return astral.storage.get('invalid_json') == nil"
+        ),
         "true"
     );
     let cancelled_request = number(&eval(
@@ -125,13 +163,22 @@ fn network_requests(work: &Path) {
         "return astral.net.request({ url = 'https://example.com/cancel' }, function() astral.storage.set('cancelled_callback', true) end)",
     ));
     assert_eq!(
-        eval("astral.network-test", &format!("return astral.net.cancel({cancelled_request})")),
+        eval(
+            "astral.network-test",
+            &format!("return astral.net.cancel({cancelled_request})")
+        ),
         "true"
     );
     assert_eq!(last(&cancelled), Some(cancelled_request));
-    lua_host::complete_network_request(cancelled_request, &json!({"status": 200, "ok": true, "body": "ignored"}));
+    lua_host::complete_network_request(
+        cancelled_request,
+        &json!({"status": 200, "ok": true, "body": "ignored"}),
+    );
     assert_eq!(
-        eval("astral.network-test", "return astral.storage.get('cancelled_callback') == nil"),
+        eval(
+            "astral.network-test",
+            "return astral.storage.get('cancelled_callback') == nil"
+        ),
         "true"
     );
     let before = recorded(&submitted).len();
@@ -164,11 +211,22 @@ fn network_requests(work: &Path) {
     let (sent, options) = last(&discord).expect("discord request");
     assert_eq!(sent, edit);
     assert_eq!(
-        (options["method"].as_str(), options["path"].as_str(), options["body"].as_str()),
-        (Some("PATCH"), Some("/channels/1/messages/2"), Some(r#"{"flags":4}"#))
+        (
+            options["method"].as_str(),
+            options["path"].as_str(),
+            options["body"].as_str()
+        ),
+        (
+            Some("PATCH"),
+            Some("/channels/1/messages/2"),
+            Some(r#"{"flags":4}"#)
+        )
     );
     lua_host::complete_network_request(edit, &json!({"status": 200, "ok": true, "body": "{}"}));
-    assert_eq!(eval("astral.network-test", "return astral.storage.get('edited')"), "200");
+    assert_eq!(
+        eval("astral.network-test", "return astral.storage.get('edited')"),
+        "200"
+    );
     let authorizing: u64 = eval(
         "astral.network-test",
         "return astral.discord.authorize('123', { 'identify', 'guilds' }, function(code, location, failure) astral.storage.set('code', code or failure) end, { state = 'a b' })",
@@ -186,7 +244,10 @@ fn network_requests(work: &Path) {
         authorizing,
         &json!({"status": 200, "ok": true, "body": r#"{"location":"https://app.example/callback?code=abc123&state=a%20b"}"#}),
     );
-    assert_eq!(eval("astral.network-test", "return astral.storage.get('code')"), "abc123");
+    assert_eq!(
+        eval("astral.network-test", "return astral.storage.get('code')"),
+        "abc123"
+    );
     assert_eq!(
         eval(
             "astral.network-test",
@@ -207,7 +268,10 @@ fn network_requests(work: &Path) {
     ));
     stop_host();
     assert_eq!(last(&cancelled), Some(stopped));
-    lua_host::complete_network_request(stopped, &json!({"status": 200, "ok": true, "body": "ignored"}));
+    lua_host::complete_network_request(
+        stopped,
+        &json!({"status": 200, "ok": true, "body": "ignored"}),
+    );
 }
 
 fn outgoing_message_transforms(work: &Path) {
@@ -215,7 +279,10 @@ fn outgoing_message_transforms(work: &Path) {
     plugin(
         &root,
         "first",
-        &manifest("astral.transform-first", &["discord.messages.send", "storage"]),
+        &manifest(
+            "astral.transform-first",
+            &["discord.messages.send", "storage"],
+        ),
         "astral.messages.transform(function(content, context)\n  astral.storage.set('context', {channel = context.channel_id, operation = context.operation})\n  if context.channel_id == '100' then return content:gsub('foo', 'bar') end\nend)\n",
     );
     plugin(
@@ -247,7 +314,13 @@ fn outgoing_message_transforms(work: &Path) {
         events::transform_outgoing_message("200", "edit", "foo message").as_deref(),
         Some("foo message!")
     );
-    assert_eq!(eval("astral.transform-restricted", "return astral.storage.get('allowed')"), "false");
+    assert_eq!(
+        eval(
+            "astral.transform-restricted",
+            "return astral.storage.get('allowed')"
+        ),
+        "false"
+    );
     lua_host::set_enabled("astral.transform-first", false);
     assert_eq!(
         events::transform_outgoing_message("100", "create", "foo message").as_deref(),
@@ -270,7 +343,9 @@ fn resolved_media_save(url: &str) -> events::MediaSaveChoice {
             let _ = sender.send(choice);
         }),
     );
-    receiver.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or_default()
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap_or_default()
 }
 
 fn media_save_albums(work: &Path) {
@@ -292,7 +367,10 @@ fn media_save_albums(work: &Path) {
     assert_eq!(kept.url, None);
     assert_eq!(kept.album.as_deref(), Some("Discord_Saves"));
     let swapped = resolved_media_save("https://cdn.discordapp.com/swap.png");
-    assert_eq!(swapped.url.as_deref(), Some("https://cdn.discordapp.com/b.png"));
+    assert_eq!(
+        swapped.url.as_deref(),
+        Some("https://cdn.discordapp.com/b.png")
+    );
     assert_eq!(swapped.album.as_deref(), Some("Discord_Saves"));
     stop_host();
 }
@@ -322,20 +400,41 @@ fn composer_styles(work: &Path) {
             {"start": 3, "length": 1, "from": 1, "to": 2, "style": "image", "image": "https://cdn.discordapp.com/emojis/1.png"}
         ])
     );
-    assert_eq!(events::composer_styles("x".repeat(COMPOSER_LIMIT).as_bytes()), json!([]));
-    assert_eq!(eval("astral.composer-restricted", "return astral.storage.get('allowed')"), "false");
+    assert_eq!(
+        events::composer_styles("x".repeat(COMPOSER_LIMIT).as_bytes()),
+        json!([])
+    );
+    assert_eq!(
+        eval(
+            "astral.composer-restricted",
+            "return astral.storage.get('allowed')"
+        ),
+        "false"
+    );
     astral_core::wire::ids::wire_set_current_channel(200_000_000_000_000_007);
     let sticker = "expression.sticker:200000000000000011";
     assert!(events::pick_expression(sticker));
-    assert!(!events::pick_expression("expression.sticker:not-a-snowflake"));
+    assert!(!events::pick_expression(
+        "expression.sticker:not-a-snowflake"
+    ));
     assert_eq!(
         eval("astral.composer-test", "return astral.state.last_sticker"),
         "200000000000000007:200000000000000011"
     );
-    assert!(events::pick_expression("expression.emoji:custom:200000000000000012"));
-    assert_eq!(eval("astral.composer-test", "return astral.state.last_emoji"), "200000000000000012");
-    assert!(!events::pick_expression("expression.emoji:unicode:1f44d-1f3fd"));
-    assert_eq!(eval("astral.composer-test", "return astral.state.last_emoji"), "👍🏽");
+    assert!(events::pick_expression(
+        "expression.emoji:custom:200000000000000012"
+    ));
+    assert_eq!(
+        eval("astral.composer-test", "return astral.state.last_emoji"),
+        "200000000000000012"
+    );
+    assert!(!events::pick_expression(
+        "expression.emoji:unicode:1f44d-1f3fd"
+    ));
+    assert_eq!(
+        eval("astral.composer-test", "return astral.state.last_emoji"),
+        "👍🏽"
+    );
     assert!(!events::pick_expression("expression.emoji:unicode:zz"));
     eval("astral.composer-test", "astral.state.fail_sticker = true");
     assert!(events::pick_expression(sticker));
@@ -351,9 +450,15 @@ fn live_markdown_instruction_budget(work: &Path) {
     let root = work.join("live-markdown-budget-host");
     let source = support::repository().join("packages/addons/plugins/live-markdown");
     let destination = root.join("plugins/astral.live-markdown");
-    for relative in ["manifest.toml", "main.lua", "lib/emoji.lua", "lib/markdown.lua"] {
+    for relative in [
+        "manifest.toml",
+        "main.lua",
+        "lib/emoji.lua",
+        "lib/markdown.lua",
+    ] {
         let target = destination.join(relative);
-        std::fs::create_dir_all(target.parent().expect("plugin file parent")).expect("plugin folder");
+        std::fs::create_dir_all(target.parent().expect("plugin file parent"))
+            .expect("plugin folder");
         std::fs::copy(source.join(relative), target).expect("plugin source");
     }
     let discord = work.join("live-markdown-budget-discord");
@@ -378,19 +483,31 @@ fn live_markdown_instruction_budget(work: &Path) {
             .collect();
         let value = json!({"properties": {"name": "Guild"}, "emojis": emojis}).to_string();
         let key = format!("{guild_id:0>20}");
-        let mut statement = database.prepare("INSERT INTO guilds (k, v) VALUES (?, ?)", &[key.as_bytes(), value.as_bytes()]);
+        let mut statement = database.prepare(
+            "INSERT INTO guilds (k, v) VALUES (?, ?)",
+            &[key.as_bytes(), value.as_bytes()],
+        );
         assert_eq!(statement.step(), sqlite::DONE);
     }
     drop(database);
     start_host(&root, developer_settings(&root), Some(&discord));
     assert_eq!(events::composer_styles(b":zz:"), json!([]));
-    let emoji_candidates = (0..64).map(|index| format!(":unknown_{index}:")).collect::<String>();
-    let composer_text = format!("{emoji_candidates}{}", "x".repeat(COMPOSER_LIMIT - 1 - emoji_candidates.len()));
+    let emoji_candidates = (0..64)
+        .map(|index| format!(":unknown_{index}:"))
+        .collect::<String>();
+    let composer_text = format!(
+        "{emoji_candidates}{}",
+        "x".repeat(COMPOSER_LIMIT - 1 - emoji_candidates.len())
+    );
     events::composer_styles(composer_text.as_bytes());
     let plugin_state = lua_host::plugins_json();
     let plugin = plugin_state
         .as_array()
-        .and_then(|plugins| plugins.iter().find(|plugin| plugin["id"] == "astral.live-markdown"))
+        .and_then(|plugins| {
+            plugins
+                .iter()
+                .find(|plugin| plugin["id"] == "astral.live-markdown")
+        })
         .expect("live markdown plugin");
     assert!(plugin["running"].as_bool().unwrap_or(false));
     assert_eq!(plugin["error"], "");
@@ -425,7 +542,11 @@ fn base64_encode(input: &[u8]) -> String {
         } else {
             b'='
         });
-        output.push(if chunk.len() > 2 { TABLE[(third & 63) as usize] } else { b'=' });
+        output.push(if chunk.len() > 2 {
+            TABLE[(third & 63) as usize]
+        } else {
+            b'='
+        });
     }
     String::from_utf8(output).expect("base64 is utf-8")
 }
@@ -434,15 +555,24 @@ fn declutter_server_themes_instruction_budget(work: &Path) {
     let root = work.join("declutter-budget-host");
     let source = support::repository().join("packages/addons/plugins/declutter");
     let destination = root.join("plugins/astral.declutter");
-    for relative in ["manifest.toml", "main.lua", "lib/preferences.lua", "lib/server-themes.lua"] {
+    for relative in [
+        "manifest.toml",
+        "main.lua",
+        "lib/preferences.lua",
+        "lib/server-themes.lua",
+    ] {
         let target = destination.join(relative);
-        std::fs::create_dir_all(target.parent().expect("plugin file parent")).expect("plugin folder");
+        std::fs::create_dir_all(target.parent().expect("plugin file parent"))
+            .expect("plugin folder");
         std::fs::copy(source.join(relative), target).expect("plugin source");
     }
     let requests = recorder::<(u64, Value)>();
     let record = requests.clone();
     on("discordRequest", move |arguments| {
-        push(&record, (arguments[0].as_u64().unwrap_or(0), arguments[1].clone()));
+        push(
+            &record,
+            (arguments[0].as_u64().unwrap_or(0), arguments[1].clone()),
+        );
         Value::Null
     });
     start_host(&root, developer_settings(&root), None);
@@ -463,10 +593,17 @@ fn declutter_server_themes_instruction_budget(work: &Path) {
     let mut personal_settings = Vec::new();
     protobuf_bytes(&mut personal_settings, 3, &guilds);
     let response_body = json!({"settings": base64_encode(&personal_settings)}).to_string();
-    lua_host::complete_network_request(request_id, &json!({"status": 200, "ok": true, "body": response_body}));
+    lua_host::complete_network_request(
+        request_id,
+        &json!({"status": 200, "ok": true, "body": response_body}),
+    );
     let plugin = lua_host::plugins_json()
         .as_array()
-        .and_then(|plugins| plugins.iter().find(|plugin| plugin["id"] == "astral.declutter"))
+        .and_then(|plugins| {
+            plugins
+                .iter()
+                .find(|plugin| plugin["id"] == "astral.declutter")
+        })
         .cloned()
         .expect("declutter plugin");
     assert!(plugin["running"].as_bool().unwrap_or(false), "{plugin}");
@@ -480,7 +617,10 @@ fn plugin_api_compatibility(work: &Path) {
         "{}min_api_version = '0.1.0'\n",
         manifest("astral.api-supported", &["messages.local"])
     );
-    let future = format!("{}min_api_version = '0.2.0'\n", manifest("astral.api-future", &[]));
+    let future = format!(
+        "{}min_api_version = '0.2.0'\n",
+        manifest("astral.api-future", &[])
+    );
     plugin(
         &root,
         "supported",
@@ -488,11 +628,19 @@ fn plugin_api_compatibility(work: &Path) {
         "assert(astral.api == '0.1.54' and astral.Shape.Bars == 'bars')\nastral.on_stop = function() astral.gateway.dispatch('ASTRAL_CLEANUP', {}) end\nastral.ui.decorate(astral.Target.MessageAuthor, function() return astral.Pill('3 seconds', {colors = {0xFFF0B232, 0xFFF0B232, 0xFF949BA4}}):shaped(astral.Shape.Bars):on_press('latency') end, function() end)\n",
     );
     plugin(&root, "future", &future, "return true");
-    plugin(&root, "legacy", &manifest("astral.api-legacy", &[]), "return true");
+    plugin(
+        &root,
+        "legacy",
+        &manifest("astral.api-legacy", &[]),
+        "return true",
+    );
     let cleanup = recorder::<String>();
     let recorded_cleanup = cleanup.clone();
     on("dispatchGateway", move |arguments| {
-        push(&recorded_cleanup, arguments[0].as_str().unwrap_or_default().to_owned());
+        push(
+            &recorded_cleanup,
+            arguments[0].as_str().unwrap_or_default().to_owned(),
+        );
         json!(true)
     });
     start_host(&root, developer_settings(&root), None);
@@ -598,7 +746,10 @@ fn message_background(work: &Path) {
         0
     );
     assert_eq!(
-        eval("astral.message-background-restricted", "return astral.storage.get('allowed')"),
+        eval(
+            "astral.message-background-restricted",
+            "return astral.storage.get('allowed')"
+        ),
         "false"
     );
     lua_host::set_enabled("astral.message-background-test", false);
@@ -610,7 +761,13 @@ fn message_background(work: &Path) {
     stop_host();
 }
 
-fn patch_target(identifier: &CStr, kind: &CStr, key: usize, message: u64, author: u64) -> AstralPatchTarget {
+fn patch_target(
+    identifier: &CStr,
+    kind: &CStr,
+    key: usize,
+    message: u64,
+    author: u64,
+) -> AstralPatchTarget {
     AstralPatchTarget {
         identifier: identifier.as_ptr(),
         kind: kind.as_ptr(),
@@ -628,7 +785,8 @@ fn patch_target(identifier: &CStr, kind: &CStr, key: usize, message: u64, author
 fn patched(identifier: &CStr, kind: &CStr, author: u64) -> Option<AstralNodePatch> {
     let target = patch_target(identifier, kind, "demo.card:".len(), 0, author);
     let mut patch = AstralNodePatch::default();
-    (unsafe { nodes::astral_lua_patch_node(&raw const target, &raw mut patch) } == 1).then_some(patch)
+    (unsafe { nodes::astral_lua_patch_node(&raw const target, &raw mut patch) } == 1)
+        .then_some(patch)
 }
 
 fn node_patch(work: &Path) {
@@ -640,15 +798,34 @@ fn node_patch(work: &Path) {
         "astral.ui.patch({ id = 'demo.card:', type = 'view' }, function(node)\n  if node.key == 'hide' then return { hidden = true } end\n  if node.key == 'big' then return { size_scale = 1.5 } end\n  if node.key == 'huge' then return { size_scale = 9 } end\n  if node.key == 'flip' then return { reverse = true } end\n  if node.author_id == '100000000000000001' then return { text_color = 0xFF00FF00 } end\n  return { background = '#5865F2', radius = 6, padding = 4 }\nend)\n",
     );
     start_host(&root, developer_settings(&root), None);
-    assert_eq!(eval("astral.node-patch-test", "return tostring(astral.ui.screen())"), "nil");
+    assert_eq!(
+        eval(
+            "astral.node-patch-test",
+            "return tostring(astral.ui.screen())"
+        ),
+        "nil"
+    );
     let card = patched(c"demo.card:42", c"view", 0).expect("card");
-    assert_eq!((card.background, card.radius, card.padding[3]), (0xFF58_65F2, 6.0, 4.0));
+    assert_eq!(
+        (card.background, card.radius, card.padding[3]),
+        (0xFF58_65F2, 6.0, 4.0)
+    );
     assert_eq!(card.fields, PATCH_BACKGROUND | PATCH_RADIUS | PATCH_PADDING);
-    assert_eq!(patched(c"demo.card:hide", c"view", 0).expect("hidden").fields, PATCH_HIDDEN);
+    assert_eq!(
+        patched(c"demo.card:hide", c"view", 0)
+            .expect("hidden")
+            .fields,
+        PATCH_HIDDEN
+    );
     let big = patched(c"demo.card:big", c"view", 0).expect("scaled");
     assert_eq!((big.fields, big.size_scale), (PATCH_SIZE_SCALE, 1.5));
     assert!(patched(c"demo.card:huge", c"view", 0).is_none());
-    assert_eq!(patched(c"demo.card:flip", c"view", 0).expect("reversed").fields, PATCH_REVERSE);
+    assert_eq!(
+        patched(c"demo.card:flip", c"view", 0)
+            .expect("reversed")
+            .fields,
+        PATCH_REVERSE
+    );
     assert_eq!(
         patched(c"demo.card:7", c"view", 100_000_000_000_000_001)
             .expect("authored")
@@ -678,7 +855,14 @@ fn node_insert_group(work: &Path) {
     );
     let mut inserted = vec![AstralInsertNode::empty(); INSERT_CAPACITY];
     let mut at_start = 0;
-    let count = unsafe { nodes::astral_lua_insert_nodes(&raw const target, inserted.as_mut_ptr(), INSERT_CAPACITY, &raw mut at_start) };
+    let count = unsafe {
+        nodes::astral_lua_insert_nodes(
+            &raw const target,
+            inserted.as_mut_ptr(),
+            INSERT_CAPACITY,
+            &raw mut at_start,
+        )
+    };
     assert_eq!(count, 4);
     assert!(inserted[0].parent == -1 && inserted[0].fields & INSERT_FOLLOW_SURFACE == 0);
     assert!(inserted[1].parent == 0 && inserted[1].fields & INSERT_FOLLOW_SURFACE != 0);
@@ -704,15 +888,37 @@ fn node_insert(work: &Path) {
     );
     let mut inserted = vec![AstralInsertNode::empty(); INSERT_CAPACITY];
     let mut at_start = 0;
-    let count = unsafe { nodes::astral_lua_insert_nodes(&raw const target, inserted.as_mut_ptr(), INSERT_CAPACITY, &raw mut at_start) };
+    let count = unsafe {
+        nodes::astral_lua_insert_nodes(
+            &raw const target,
+            inserted.as_mut_ptr(),
+            INSERT_CAPACITY,
+            &raw mut at_start,
+        )
+    };
     assert_eq!((count, at_start), (6, 1));
-    assert!(inserted[4].kind == INSERT_TEXT && inserted[4].fields == INSERT_FOLLOW_TEXT && inserted[4].color == 0);
-    assert!(inserted[5].kind == INSERT_IMAGE && inserted[5].fields == INSERT_FOLLOW_TEXT && inserted[5].color == 0);
+    assert!(
+        inserted[4].kind == INSERT_TEXT
+            && inserted[4].fields == INSERT_FOLLOW_TEXT
+            && inserted[4].color == 0
+    );
+    assert!(
+        inserted[5].kind == INSERT_IMAGE
+            && inserted[5].fields == INSERT_FOLLOW_TEXT
+            && inserted[5].color == 0
+    );
     assert_eq!(inserted[1].fields & INSERT_FOLLOW_TEXT, 0);
     assert!(inserted[3].kind == INSERT_NATIVE && inserted[3].parent == 0);
     assert_eq!(c_text(&inserted[3].native_kind), "ring");
-    assert_eq!(c_text(&inserted[3].native_props), r#"{"on":["press"],"thickness":3}"#);
-    assert!(inserted[0].kind == INSERT_VIEW && inserted[0].parent == -1 && inserted[0].fields & INSERT_ROW != 0);
+    assert_eq!(
+        c_text(&inserted[3].native_props),
+        r#"{"on":["press"],"thickness":3}"#
+    );
+    assert!(
+        inserted[0].kind == INSERT_VIEW
+            && inserted[0].parent == -1
+            && inserted[0].fields & INSERT_ROW != 0
+    );
     assert_eq!(inserted[0].background, 0xFF20_2020);
     assert!(inserted[1].kind == INSERT_TEXT && inserted[1].parent == 0);
     assert_eq!(c_text(&inserted[1].text), "Hi 200000000000000011");
@@ -729,7 +935,10 @@ fn node_insert(work: &Path) {
     assert!(inserted[2].kind == INSERT_SLIDER && inserted[2].parent == 0);
     assert_eq!((inserted[2].value, inserted[2].steps), (0.25, 4));
     let slider_tap = c_text(&inserted[2].tap);
-    assert!(slider_tap.starts_with("astral.slide.") && slider_tap.contains(":volume:200000000000000011"));
+    assert!(
+        slider_tap.starts_with("astral.slide.")
+            && slider_tap.contains(":volume:200000000000000011")
+    );
     assert!(nodes::slide_inserted_node(&slider_tap, 0.75));
     assert_eq!(
         eval("astral.node-insert-test", "return astral.state.pressed"),
@@ -745,7 +954,12 @@ fn compiled_chunk(source: &str, chunk: &str) -> Vec<u8> {
 
 fn dumped_chunk(source: &str, chunk: &str, strip: i32) -> Vec<u8> {
     use astral_core::lua::api as lua;
-    unsafe extern "C" fn collect(_: *mut lua::LuaState, bytes: *const core::ffi::c_void, size: usize, out: *mut core::ffi::c_void) -> i32 {
+    unsafe extern "C" fn collect(
+        _: *mut lua::LuaState,
+        bytes: *const core::ffi::c_void,
+        size: usize,
+        out: *mut core::ffi::c_void,
+    ) -> i32 {
         let out = unsafe { &mut *out.cast::<Vec<u8>>() };
         if !bytes.is_null() && size > 0 {
             out.extend_from_slice(unsafe { core::slice::from_raw_parts(bytes.cast::<u8>(), size) });
@@ -755,7 +969,15 @@ fn dumped_chunk(source: &str, chunk: &str, strip: i32) -> Vec<u8> {
     let state = unsafe { lua::luaL_newstate() };
     let name = std::ffi::CString::new(chunk).expect("chunk");
     assert_eq!(
-        unsafe { lua::luaL_loadbufferx(state, source.as_ptr().cast(), source.len(), name.as_ptr(), c"t".as_ptr()) },
+        unsafe {
+            lua::luaL_loadbufferx(
+                state,
+                source.as_ptr().cast(),
+                source.len(),
+                name.as_ptr(),
+                c"t".as_ptr(),
+            )
+        },
         0
     );
     let mut bytecode = Vec::new();
@@ -773,19 +995,48 @@ fn internal_plugins_stay_on(work: &Path) {
         &manifest("astral.pretender", &["internal", "diagnostics"]),
         "return true",
     );
-    plugin(&root, "outsider", &manifest("astral.outsider", &["diagnostics"]), "return true");
+    plugin(
+        &root,
+        "outsider",
+        &manifest("astral.outsider", &["diagnostics"]),
+        "return true",
+    );
     support::start_host_with(&root, developer_settings(&root), None, true);
     assert_eq!(
-        eval("astral.debug", "return astral.diagnostics.pack('{}'):sub(1, 29)"),
+        eval(
+            "astral.debug",
+            "return astral.diagnostics.pack('{}'):sub(1, 29)"
+        ),
         "ASTRAL_DEBUG_COMPRESSED:ast1:"
     );
     assert!(
-        eval("astral.pretender", "return select(2, pcall(astral.diagnostics.pack, '{}'))")
-            .contains("only available to astral's internal plugins")
+        eval(
+            "astral.pretender",
+            "return select(2, pcall(astral.diagnostics.pack, '{}'))"
+        )
+        .contains("only available to astral's internal plugins")
     );
-    assert!(eval("astral.outsider", "return select(2, pcall(astral.diagnostics.archive))").contains("permission 'internal'"));
-    assert!(eval("astral.debug", "return select(2, astral.phoenix.call('Clipboard', 'setString'))").contains("not resolved"));
-    assert_eq!(eval("astral.debug", "return type(astral.phoenix.methods('Clipboard'))"), "table");
+    assert!(
+        eval(
+            "astral.outsider",
+            "return select(2, pcall(astral.diagnostics.archive))"
+        )
+        .contains("permission 'internal'")
+    );
+    assert!(
+        eval(
+            "astral.debug",
+            "return select(2, astral.phoenix.call('Clipboard', 'setString'))"
+        )
+        .contains("not resolved")
+    );
+    assert_eq!(
+        eval(
+            "astral.debug",
+            "return type(astral.phoenix.methods('Clipboard'))"
+        ),
+        "table"
+    );
     assert!(
         eval(
             "astral.pretender",
@@ -807,8 +1058,16 @@ fn internal_plugins_stay_on(work: &Path) {
         .and_then(|plugins| plugins.iter().find(|plugin| plugin["id"] == identifier))
         .cloned()
         .expect("internal plugin listed");
-    assert_eq!((gate["internal"].as_bool(), gate["signed"].as_bool()), (Some(true), Some(true)));
-    assert!(root.join("internal").join(identifier).join("main.lua").is_file());
+    assert_eq!(
+        (gate["internal"].as_bool(), gate["signed"].as_bool()),
+        (Some(true), Some(true))
+    );
+    assert!(
+        root.join("internal")
+            .join(identifier)
+            .join("main.lua")
+            .is_file()
+    );
     lua_host::set_enabled(identifier, false);
     lua_host::remove(identifier);
     let still = lua_host::plugin_list();
@@ -817,7 +1076,10 @@ fn internal_plugins_stay_on(work: &Path) {
         .and_then(|plugins| plugins.iter().find(|plugin| plugin["id"] == identifier))
         .cloned()
         .expect("internal plugin kept");
-    assert_eq!((entry["enabled"].as_bool(), entry["running"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(
+        (entry["enabled"].as_bool(), entry["running"].as_bool()),
+        (Some(true), Some(true))
+    );
     stop_host();
 }
 
@@ -827,10 +1089,15 @@ fn bytecode_only_when_signed(work: &Path) {
         plugin(
             &root,
             name,
-            &format!("id = 'astral.bytecode-{name}'\nname = 'Bytecode'\nversion = '1.0'\nmain = 'main.lua'\n"),
+            &format!(
+                "id = 'astral.bytecode-{name}'\nname = 'Bytecode'\nversion = '1.0'\nmain = 'main.lua'\n"
+            ),
             "astral.state.from = 'source'\nastral.state.module = require('lib.helper')\n",
         );
-        write(&root.join("plugins").join(name).join("lib/helper.lua"), "return 'source module'\n");
+        write(
+            &root.join("plugins").join(name).join("lib/helper.lua"),
+            "return 'source module'\n",
+        );
     }
     std::fs::write(
         root.join("plugins/signed/main.luac"),
@@ -842,20 +1109,38 @@ fn bytecode_only_when_signed(work: &Path) {
     .expect("main");
     std::fs::write(
         root.join("plugins/signed/lib/helper.luac"),
-        compiled_chunk("return 'bytecode module'\n", "=astral.bytecode-signed/lib.helper"),
+        compiled_chunk(
+            "return 'bytecode module'\n",
+            "=astral.bytecode-signed/lib.helper",
+        ),
     )
     .expect("helper");
-    std::fs::write(root.join("plugins/unsigned/main.luac"), b"\x1bLua not really bytecode").expect("fake");
+    std::fs::write(
+        root.join("plugins/unsigned/main.luac"),
+        b"\x1bLua not really bytecode",
+    )
+    .expect("fake");
     on("verifySignature", |arguments| {
-        json!(!arguments[0].as_str().unwrap_or_default().contains("unsigned"))
+        json!(
+            !arguments[0]
+                .as_str()
+                .unwrap_or_default()
+                .contains("unsigned")
+        )
     });
     start_host(&root, developer_settings(&root), None);
     assert_eq!(
-        eval("astral.bytecode-signed", "return astral.state.from .. ':' .. astral.state.module"),
+        eval(
+            "astral.bytecode-signed",
+            "return astral.state.from .. ':' .. astral.state.module"
+        ),
         "bytecode:bytecode module"
     );
     assert_eq!(
-        eval("astral.bytecode-unsigned", "return astral.state.from .. ':' .. astral.state.module"),
+        eval(
+            "astral.bytecode-unsigned",
+            "return astral.state.from .. ':' .. astral.state.module"
+        ),
         "source:source module"
     );
     stop_host();
@@ -872,7 +1157,11 @@ fn stripped_bytecode_keeps_error_lines(work: &Path) {
         main,
     );
     write(&root.join("plugins/stripped/lib/helper.lua"), helper);
-    std::fs::write(root.join("plugins/stripped/main.luac"), dumped_chunk(main, "=astral.stripped", 1)).expect("main");
+    std::fs::write(
+        root.join("plugins/stripped/main.luac"),
+        dumped_chunk(main, "=astral.stripped", 1),
+    )
+    .expect("main");
     std::fs::write(
         root.join("plugins/stripped/lib/helper.luac"),
         dumped_chunk(helper, "=astral.stripped/lib.helper", 1),
@@ -881,9 +1170,15 @@ fn stripped_bytecode_keeps_error_lines(work: &Path) {
     on("verifySignature", |_| json!(true));
     start_host(&root, developer_settings(&root), None);
     let indexed = eval("astral.stripped", "astral.state.boom()");
-    assert!(indexed.contains("astral.stripped:4: attempt to index"), "{indexed}");
+    assert!(
+        indexed.contains("astral.stripped:4: attempt to index"),
+        "{indexed}"
+    );
     let raised = eval("astral.stripped", "astral.state.helper()");
-    assert!(raised.contains("astral.stripped/lib.helper:2: helper failed"), "{raised}");
+    assert!(
+        raised.contains("astral.stripped/lib.helper:2: helper failed"),
+        "{raised}"
+    );
     stop_host();
 }
 
@@ -912,7 +1207,10 @@ fn settings_schema_draws_the_page(work: &Path) {
         .find(|plugin| plugin["id"] == "astral.schema")
         .map(ToString::to_string)
         .unwrap_or_default();
-    assert!(page.contains("Replace times") && page.contains("Relative"), "{page}");
+    assert!(
+        page.contains("Replace times") && page.contains("Relative"),
+        "{page}"
+    );
     stop_host();
 }
 
@@ -928,7 +1226,10 @@ fn shared_modules(work: &Path) {
         &root.join("plugins/library/lib/greet.lua"),
         "return function(name) return 'hi ' .. name end\n",
     );
-    write(&root.join("plugins/library/lib/private.lua"), "return 'secret'\n");
+    write(
+        &root.join("plugins/library/lib/private.lua"),
+        "return 'secret'\n",
+    );
     plugin(
         &root,
         "consumer",
@@ -936,9 +1237,24 @@ fn shared_modules(work: &Path) {
         "astral.state.greeting = require('@astral.library/lib.greet')('ada')\n",
     );
     start_host(&root, developer_settings(&root), None);
-    assert_eq!(eval("astral.consumer", "return astral.state.greeting"), "hi ada");
-    assert!(eval("astral.consumer", "return select(2, pcall(require, '@astral.library/lib.private'))").contains("does not share"));
-    assert!(eval("astral.consumer", "return select(2, pcall(require, '@astral.missing/lib.greet'))").contains("not installed"));
+    assert_eq!(
+        eval("astral.consumer", "return astral.state.greeting"),
+        "hi ada"
+    );
+    assert!(
+        eval(
+            "astral.consumer",
+            "return select(2, pcall(require, '@astral.library/lib.private'))"
+        )
+        .contains("does not share")
+    );
+    assert!(
+        eval(
+            "astral.consumer",
+            "return select(2, pcall(require, '@astral.missing/lib.greet'))"
+        )
+        .contains("not installed")
+    );
     stop_host();
 }
 
@@ -986,7 +1302,12 @@ fn native_ui_platform(state: &Arc<Mutex<NativeUi>>) {
         "showToast",
         with(state, |ui, arguments| {
             let spec = arguments.get(1).cloned().unwrap_or_default();
-            let field = |key: &str| spec.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let field = |key: &str| {
+                spec.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
             ui.toast = (field("title"), field("content"));
             Value::Null
         }),
@@ -1105,13 +1426,22 @@ fn file_picker_and_dialogs(work: &Path) {
     let ui = || state.lock().expect("ui").clone();
     start_host(&root, developer_settings(&root), None);
     assert_eq!(ui().alert, ("Ready".to_owned(), "Choose a file".to_owned()));
-    assert_eq!(ui().copied_image, ("iVBORw0KGgpwaXhlbHM=".to_owned(), "image/png".to_owned()));
     assert_eq!(
-        eval("astral.native-ui-test", "return tostring(astral.storage.get('image_copied'))"),
+        ui().copied_image,
+        ("iVBORw0KGgpwaXhlbHM=".to_owned(), "image/png".to_owned())
+    );
+    assert_eq!(
+        eval(
+            "astral.native-ui-test",
+            "return tostring(astral.storage.get('image_copied'))"
+        ),
         "true"
     );
     assert_eq!(
-        eval("astral.native-ui-test", "return tostring(astral.storage.get('text_rejected'))"),
+        eval(
+            "astral.native-ui-test",
+            "return tostring(astral.storage.get('text_rejected'))"
+        ),
         "true"
     );
     assert_eq!(
@@ -1123,7 +1453,11 @@ fn file_picker_and_dialogs(work: &Path) {
     );
     let spec = ui().confirm_spec;
     assert_eq!(
-        (spec["title"].as_str(), spec["confirm"].as_str(), spec["cancel"].as_str()),
+        (
+            spec["title"].as_str(),
+            spec["confirm"].as_str(),
+            spec["cancel"].as_str()
+        ),
         (Some("Send?"), Some("Send"), Some("Cancel"))
     );
     assert_eq!(spec["image"], "https://cdn.example/s.png");
@@ -1136,7 +1470,10 @@ fn file_picker_and_dialogs(work: &Path) {
         "true"
     );
     assert_eq!(
-        (ui().sheet["title"].as_str(), ui().sheet["items"][0]["type"].as_str()),
+        (
+            ui().sheet["title"].as_str(),
+            ui().sheet["items"][0]["type"].as_str()
+        ),
         (Some("Raw"), Some("code"))
     );
     assert_eq!(
@@ -1162,10 +1499,16 @@ fn file_picker_and_dialogs(work: &Path) {
     );
     lua_host::sheet_event(ui().opened_sheet, "copy", "data", false);
     assert_eq!(
-        eval("astral.native-ui-test", "return astral.storage.get('sheet_event')"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('sheet_event')"
+        ),
         "copy:data"
     );
-    eval("astral.native-ui-test", "sheet:update({ title = 'Raw 2' }); sheet:close()");
+    eval(
+        "astral.native-ui-test",
+        "sheet:update({ title = 'Raw 2' }); sheet:close()",
+    );
     assert_eq!(ui().updated_sheet["title"], "Raw 2");
     assert_eq!(ui().closed_sheet, ui().opened_sheet);
     lua_host::sheet_event(ui().opened_sheet, "", "", true);
@@ -1173,13 +1516,17 @@ fn file_picker_and_dialogs(work: &Path) {
         "astral.native-ui-test",
         "astral.settings.section('Account'):button('authorize', 'Authorize', function() astral.storage.set('pressed', 'yes') end, { subtitle = 'Sign in' })",
     );
-    let listed = lua_host::plugins_json().as_array().into_iter().flatten().any(|plugin| {
-        plugin["settingsButtons"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|button| button["key"] == "authorize" && button["section"] == "Account")
-    });
+    let listed = lua_host::plugins_json()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|plugin| {
+            plugin["settingsButtons"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|button| button["key"] == "authorize" && button["section"] == "Account")
+        });
     assert!(listed);
     eval(
         "astral.native-ui-test",
@@ -1189,10 +1536,21 @@ fn file_picker_and_dialogs(work: &Path) {
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|plugin| plugin["settingsNotices"].as_array().cloned().unwrap_or_default())
+        .flat_map(|plugin| {
+            plugin["settingsNotices"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
         .find(|notice| notice["key"] == "expired");
-    assert_eq!(notice.as_ref().map(|notice| notice["notice"].clone()), Some(json!("danger")));
-    assert_eq!(notice.map(|notice| notice["section"].clone()), Some(json!("Account")));
+    assert_eq!(
+        notice.as_ref().map(|notice| notice["notice"].clone()),
+        Some(json!("danger"))
+    );
+    assert_eq!(
+        notice.map(|notice| notice["section"].clone()),
+        Some(json!("Account"))
+    );
     assert!(
         eval(
             "astral.native-ui-test",
@@ -1201,10 +1559,25 @@ fn file_picker_and_dialogs(work: &Path) {
         .starts_with("false")
     );
     ui::press_settings_button("astral.native-ui-test", "authorize");
-    assert_eq!(eval("astral.native-ui-test", "return astral.storage.get('pressed')"), "yes");
-    assert_eq!(eval("astral.native-ui-test", "return astral.storage.get('sheet_event')"), "closed:");
     assert_eq!(
-        eval("astral.native-ui-test", "return tostring(astral.storage.get('confirmed'))"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('pressed')"
+        ),
+        "yes"
+    );
+    assert_eq!(
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('sheet_event')"
+        ),
+        "closed:"
+    );
+    assert_eq!(
+        eval(
+            "astral.native-ui-test",
+            "return tostring(astral.storage.get('confirmed'))"
+        ),
         "true"
     );
     assert_eq!(
@@ -1221,10 +1594,16 @@ fn file_picker_and_dialogs(work: &Path) {
     ));
     assert_eq!(ui().toast, ("Saved".to_owned(), String::new()));
     lua_host::sheet_event(toast, "button", "1", false);
-    assert_eq!(eval("astral.native-ui-test", "return astral.storage.get('undo')"), "Saved");
+    assert_eq!(
+        eval("astral.native-ui-test", "return astral.storage.get('undo')"),
+        "Saved"
+    );
     lua_host::sheet_event(toast, "", "", true);
     assert_eq!(
-        eval("astral.native-ui-test", "return tostring(astral.storage.get('toast_closed'))"),
+        eval(
+            "astral.native-ui-test",
+            "return tostring(astral.storage.get('toast_closed'))"
+        ),
         "true"
     );
     assert_eq!(ui().clipboard, "exported rules");
@@ -1232,10 +1611,16 @@ fn file_picker_and_dialogs(work: &Path) {
     assert!(authorized > 0);
     assert_eq!(
         ui().authorization,
-        ("https://example.com/auth".to_owned(), "https://example.com/callback".to_owned())
+        (
+            "https://example.com/auth".to_owned(),
+            "https://example.com/callback".to_owned()
+        )
     );
     assert_eq!(
-        number(&eval("astral.native-ui-test", "return astral.storage.get('auth_request')")),
+        number(&eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('auth_request')"
+        )),
         authorized
     );
     assert_eq!(
@@ -1248,16 +1633,30 @@ fn file_picker_and_dialogs(work: &Path) {
     assert!(ui().picked > 0);
     assert_eq!(ui().extensions, vec!["json".to_owned(), "toml".to_owned()]);
     assert_eq!(
-        number(&eval("astral.native-ui-test", "return astral.storage.get('request')")),
+        number(&eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('request')"
+        )),
         ui().picked
     );
-    lua_host::complete_file_pick(ui().picked, Some(b"theme.json"), Some(br#"{"name":"fixture"}"#), None);
+    lua_host::complete_file_pick(
+        ui().picked,
+        Some(b"theme.json"),
+        Some(br#"{"name":"fixture"}"#),
+        None,
+    );
     assert_eq!(
-        eval("astral.native-ui-test", "return astral.storage.get('file').name"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('file').name"
+        ),
         "theme.json"
     );
     assert_eq!(
-        eval("astral.native-ui-test", "return astral.storage.get('file').data"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('file').data"
+        ),
         r#"{"name":"fixture"}"#
     );
     assert_eq!(
@@ -1281,11 +1680,17 @@ fn file_picker_and_dialogs(work: &Path) {
         None,
     );
     assert_eq!(
-        eval("astral.native-ui-test", "return astral.storage.get('authorization').url"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('authorization').url"
+        ),
         "https://example.com/callback?code=ok"
     );
     assert_eq!(
-        eval("astral.native-ui-test", "return astral.storage.get('authorization').cookies"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('authorization').cookies"
+        ),
         "session=ok"
     );
     assert_eq!(
@@ -1308,7 +1713,12 @@ fn file_picker_and_dialogs(work: &Path) {
     ));
     assert_ne!(cancelled_auth, authorized);
     assert_eq!(ui().cancelled_auth.last(), Some(&cancelled_auth));
-    lua_host::complete_web_auth(cancelled_auth, Some("https://example.com/callback".to_owned()), None, None);
+    lua_host::complete_web_auth(
+        cancelled_auth,
+        Some("https://example.com/callback".to_owned()),
+        None,
+        None,
+    );
     assert_eq!(
         eval(
             "astral.native-ui-test",
@@ -1316,10 +1726,16 @@ fn file_picker_and_dialogs(work: &Path) {
         ),
         "true"
     );
-    let subscription = number(&eval("astral.native-ui-test", "return astral.storage.get('subscription')"));
+    let subscription = number(&eval(
+        "astral.native-ui-test",
+        "return astral.storage.get('subscription')",
+    ));
     lua_host::emit_event("app.foreground");
     assert_eq!(
-        eval("astral.native-ui-test", "return astral.storage.get('event')"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('event')"
+        ),
         "app.foreground"
     );
     assert_eq!(
@@ -1347,14 +1763,26 @@ fn file_picker_and_dialogs(work: &Path) {
         lua_host::emit_event(name);
     }
     assert_eq!(
-        eval("astral.native-ui-test", "return astral.storage.get('host_events')"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('host_events')"
+        ),
         "app.memory_warning,app.screenshot,network.online,network.offline,screen.change,app.inactive,appearance.change,font_scale.change"
     );
     eval("astral.native-ui-test", "astral.storage.remove('event')");
     lua_host::emit_event("app.foreground");
-    assert_eq!(eval("astral.native-ui-test", "return astral.storage.get('event') == nil"), "true");
     assert_eq!(
-        eval("astral.native-ui-test", &format!("return astral.events.off({subscription})")),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('event') == nil"
+        ),
+        "true"
+    );
+    assert_eq!(
+        eval(
+            "astral.native-ui-test",
+            &format!("return astral.events.off({subscription})")
+        ),
         "false"
     );
     let cancelled_pick = number(&eval(
@@ -1371,16 +1799,27 @@ fn file_picker_and_dialogs(work: &Path) {
     assert_eq!(ui().cancelled_picks.last(), Some(&cancelled_pick));
     lua_host::complete_file_pick(cancelled_pick, None, None, Some("cancelled"));
     assert_eq!(
-        eval("astral.native-ui-test", "return astral.storage.get('cancelled_callback') == nil"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('cancelled_callback') == nil"
+        ),
         "true"
     );
     let oversized = number(&eval(
         "astral.native-ui-test",
         "local request = astral.files.pick({'json'}, function(file, reason) astral.storage.set('oversized_callback', reason) end); astral.storage.set('oversized_request', request); return request",
     ));
-    lua_host::complete_file_pick(oversized, Some(b"large.json"), Some(&vec![b'x'; FILE_LIMIT + 1]), None);
+    lua_host::complete_file_pick(
+        oversized,
+        Some(b"large.json"),
+        Some(&vec![b'x'; FILE_LIMIT + 1]),
+        None,
+    );
     assert_eq!(
-        eval("astral.native-ui-test", "return astral.storage.get('oversized_callback')"),
+        eval(
+            "astral.native-ui-test",
+            "return astral.storage.get('oversized_callback')"
+        ),
         "file exceeds 1 MiB"
     );
     let stopped = number(&eval(
@@ -1388,7 +1827,10 @@ fn file_picker_and_dialogs(work: &Path) {
         "local request = astral.files.pick({'json'}, function() end); astral.storage.set('stopped_request', request); return request",
     ));
     stop_host();
-    assert_eq!(state.lock().expect("ui").cancelled_picks.last(), Some(&stopped));
+    assert_eq!(
+        state.lock().expect("ui").cancelled_picks.last(),
+        Some(&stopped)
+    );
 }
 
 fn padded(identifier: &str) -> String {
@@ -1400,9 +1842,12 @@ fn discord_store(directory: &Path, account: &str, rows: &[(&str, String, Value)]
     std::fs::create_dir_all(&folder).expect("store");
     use astral_core::support::sqlite_api as sqlite;
     let path = folder.join("cache.sqlite").to_string_lossy().into_owned();
-    let database = sqlite::Database::open(&path, sqlite::OPEN_READWRITE | sqlite::OPEN_CREATE).expect("database");
+    let database = sqlite::Database::open(&path, sqlite::OPEN_READWRITE | sqlite::OPEN_CREATE)
+        .expect("database");
     for table in ["messages", "members", "channels", "guilds", "users"] {
-        assert!(database.execute(&format!("CREATE TABLE {table} (k TEXT PRIMARY KEY, v BLOB)")));
+        assert!(database.execute(&format!(
+            "CREATE TABLE {table} (k TEXT PRIMARY KEY, v BLOB)"
+        )));
     }
     for (table, key, value) in rows {
         let text = value.to_string();
@@ -1415,7 +1860,8 @@ fn discord_store(directory: &Path, account: &str, rows: &[(&str, String, Value)]
 }
 
 fn process(message: &str) -> Option<Value> {
-    events::process_gateway_message(message.as_bytes()).map(|text| serde_json::from_str(&text).expect("json"))
+    events::process_gateway_message(message.as_bytes())
+        .map(|text| serde_json::from_str(&text).expect("json"))
 }
 
 fn gateway_message_events_and_haptics(work: &Path) {
@@ -1474,7 +1920,11 @@ fn gateway_message_events_and_haptics(work: &Path) {
             ),
             (
                 "members",
-                format!("{}:{}", padded("200000000000000005"), padded("100000000000000001")),
+                format!(
+                    "{}:{}",
+                    padded("200000000000000005"),
+                    padded("100000000000000001")
+                ),
                 json!({"roles": ["300000000000000001"]}),
             ),
         ],
@@ -1499,7 +1949,11 @@ fn gateway_message_events_and_haptics(work: &Path) {
             "regions": [{"x": 390, "y": 18, "width": 57, "height": 140}],
         })
     });
-    start_host(&root, developer_settings(&root), Some(&root.join("discord")));
+    start_host(
+        &root,
+        developer_settings(&root),
+        Some(&root.join("discord")),
+    );
     let medium = |count: usize| vec!["medium".to_owned(); count];
     assert_eq!(
         eval(
@@ -1516,7 +1970,10 @@ fn gateway_message_events_and_haptics(work: &Path) {
         "200000000000000000"
     );
     assert_eq!(
-        eval("astral.gateway-content-reader", "return astral.storage.get('content')"),
+        eval(
+            "astral.gateway-content-reader",
+            "return astral.storage.get('content')"
+        ),
         "cached message text"
     );
     assert_eq!(
@@ -1552,11 +2009,17 @@ fn gateway_message_events_and_haptics(work: &Path) {
     assert!(process(r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"200000000000000001","channel_id":"200000000000000002","author":{"id":"200000000000000003"},"mentions":[{"id":"100000000000000001"}],"content":"private message text"}}"#).is_none());
     assert_eq!(recorded(&strengths), medium(1));
     assert_eq!(
-        eval("astral.gateway-events-test", "return astral.storage.get('event').mentioned"),
+        eval(
+            "astral.gateway-events-test",
+            "return astral.storage.get('event').mentioned"
+        ),
         "true"
     );
     assert_eq!(
-        eval("astral.gateway-events-test", "return astral.storage.get('event').content == nil"),
+        eval(
+            "astral.gateway-events-test",
+            "return astral.storage.get('event').content == nil"
+        ),
         "true"
     );
     assert!(process(r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"200000000000000004","channel_id":"200000000000000002","guild_id":"200000000000000005","author":{"id":"200000000000000003"},"mentions":[],"content":"private message text"}}"#).is_none());
@@ -1565,18 +2028,31 @@ fn gateway_message_events_and_haptics(work: &Path) {
     assert_eq!(recorded(&strengths), medium(2));
     let skipped = process(r#"{"op":0,"s":10,"t":"MESSAGE_CREATE","d":{"id":"200000000000000008","channel_id":"200000000000000007","author":{"id":"200000000000000003"},"mentions":[],"content":"filtered text"}}"#).expect("filtered");
     assert_eq!(
-        (skipped["op"].as_i64(), skipped["s"].as_i64(), skipped["t"].as_str()),
+        (
+            skipped["op"].as_i64(),
+            skipped["s"].as_i64(),
+            skipped["t"].as_str()
+        ),
         (Some(0), Some(10), Some("ASTRAL_FILTERED"))
     );
     let deletion = process(r#"{"op":0,"s":11,"t":"MESSAGE_UPDATE","d":{"id":"200000000000000015","channel_id":"200000000000000002","guild_id":"200000000000000005","author":{"id":"200000000000000003"},"content":"now filtered"}}"#).expect("removed");
     assert_eq!(
-        (deletion["t"].as_str(), deletion["s"].as_i64(), deletion["d"]["id"].as_str()),
+        (
+            deletion["t"].as_str(),
+            deletion["s"].as_i64(),
+            deletion["d"]["id"].as_str()
+        ),
         (Some("MESSAGE_DELETE"), Some(11), Some("200000000000000015"))
     );
-    assert!(deletion["d"]["guild_id"] == "200000000000000005" && deletion["d"].get("content").is_none());
+    assert!(
+        deletion["d"]["guild_id"] == "200000000000000005" && deletion["d"].get("content").is_none()
+    );
     assert!(process(r#"{"op":0,"t":"MESSAGE_UPDATE","d":{"id":"200000000000000016","channel_id":"200000000000000002","author":{"id":"200000000000000003"},"content":"harmless edit"}}"#).is_none());
     assert_eq!(
-        eval("astral.gateway-events-test", "return astral.storage.get('event').message_id"),
+        eval(
+            "astral.gateway-events-test",
+            "return astral.storage.get('event').message_id"
+        ),
         "200000000000000006"
     );
     assert_eq!(recorded(&strengths), medium(2));
@@ -1601,18 +2077,29 @@ fn gateway_message_events_and_haptics(work: &Path) {
     let mut color = 0u32;
     assert_eq!(
         unsafe {
-            astral_core::lua::host::hooks::astral_lua_message_text_color(200_000_000_000_000_011, 200_000_000_000_000_007, &raw mut color)
+            astral_core::lua::host::hooks::astral_lua_message_text_color(
+                200_000_000_000_000_011,
+                200_000_000_000_000_007,
+                &raw mut color,
+            )
         },
         1
     );
     assert_eq!(color, 0x8058_65F2);
     assert_eq!(
-        eval("astral.gateway-events-restricted", "return astral.storage.get('reply_context')"),
+        eval(
+            "astral.gateway-events-restricted",
+            "return astral.storage.get('reply_context')"
+        ),
         "nil"
     );
     assert_eq!(
         unsafe {
-            astral_core::lua::host::hooks::astral_lua_message_text_color(200_000_000_000_000_012, 200_000_000_000_000_007, &raw mut color)
+            astral_core::lua::host::hooks::astral_lua_message_text_color(
+                200_000_000_000_000_012,
+                200_000_000_000_000_007,
+                &raw mut color,
+            )
         },
         0
     );
@@ -1625,7 +2112,10 @@ fn gateway_message_events_and_haptics(work: &Path) {
     let mut tags = [AstralTag::zeroed(); 4];
     assert_eq!(decorated_by_worker(&context, &mut tags), 0);
     let mut entries: [AstralMenuEntry; 4] = unsafe { core::mem::zeroed() };
-    assert_eq!(unsafe { nodes::astral_lua_message_menu(entries.as_mut_ptr(), entries.len()) }, 1);
+    assert_eq!(
+        unsafe { nodes::astral_lua_message_menu(entries.as_mut_ptr(), entries.len()) },
+        1
+    );
     assert_eq!(c_text(&entries[0].label), "Inspect");
     assert_eq!(entries[0].before_delete, 1);
     let action = c_text(&entries[0].action_id);
@@ -1634,13 +2124,22 @@ fn gateway_message_events_and_haptics(work: &Path) {
     nodes::set_menu_message(200_000_000_000_000_007, 200_000_000_000_000_011);
     assert!(astral_core::app::pressable::press(&action));
     assert_eq!(
-        eval("astral.gateway-events-test", "return astral.storage.get('action')"),
+        eval(
+            "astral.gateway-events-test",
+            "return astral.storage.get('action')"
+        ),
         "200000000000000011:200000000000000007"
     );
     stop_host();
 }
 
-fn request(method: &str, url: &str, path: &str, headers: &[(&str, &str)], body: &str) -> HttpRequest {
+fn request(
+    method: &str,
+    url: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> HttpRequest {
     HttpRequest {
         method: method.to_owned(),
         url: url.to_owned(),
@@ -1658,7 +2157,10 @@ fn gateway_and_http_intercepts(work: &Path) {
     plugin(
         &root,
         "intercept",
-        &manifest("astral.intercept", &["events.gateway", "messages.local", "net.discord"]),
+        &manifest(
+            "astral.intercept",
+            &["events.gateway", "messages.local", "net.discord"],
+        ),
         "seen = {}\nastral.events.on('gateway', function(event)\n  seen[#seen + 1] = event.type\n  if event.type == 'MESSAGE_DELETE' then return false end\n  if event.type == 'TYPING_START' then event.data.tagged = true return event.data end\nend, {'MESSAGE_DELETE', 'TYPING_START'})\nastral.net.intercept({method = 'GET', path = '^/api/v%d+/gifs/search', request = function(request)\n  auth = request.headers.authorization\n  return {url = request.url .. '&provider=tenor', headers = {['x-astral'] = '1'}}\nend, response = function(request, response)\n  local body = astral.json.decode(response.body)\n  body[#body + 1] = {id = 'extra'}\n  return {body = astral.json.encode(body)}\nend})\nastral.net.intercept({method = 'POST', path = '/stickers$', request = function(request)\n  held = request.id\n  return astral.net.HOLD\nend})\nastral.net.intercept({method = 'POST', path = '/interactions$', request = function()\n  return {status = 204}\nend})\ndispatched = astral.gateway.dispatch('MESSAGE_CREATE', {id = '1', mentions = astral.json.array()})\nlocalID = astral.messages.send_local('100000000000000002', {content = 'hi', embeds = {{title = 'x'}}})\nroundtrip = astral.json.encode(astral.json.decode('{\"a\":[],\"b\":{}}'))\ntomlTrip = astral.toml.encode(astral.toml.decode('name = \"x\"\\n[nested]\\ncount = 2\\n'))\ntomlBad = astral.toml.decode('= broken')\n",
     );
     let dispatched = recorder::<String>();
@@ -1675,8 +2177,14 @@ fn gateway_and_http_intercepts(work: &Path) {
     let messages = recorded(&dispatched);
     let first: Value = serde_json::from_str(&messages[0]).expect("dispatched");
     assert!(first["t"] == "MESSAGE_CREATE" && first["d"]["mentions"].is_array());
-    assert_eq!(eval("astral.intercept", "return roundtrip"), r#"{"a":[],"b":{}}"#);
-    assert_eq!(eval("astral.intercept", "return tomlTrip"), "name = \"x\"\n\n[nested]\ncount = 2\n");
+    assert_eq!(
+        eval("astral.intercept", "return roundtrip"),
+        r#"{"a":[],"b":{}}"#
+    );
+    assert_eq!(
+        eval("astral.intercept", "return tomlTrip"),
+        "name = \"x\"\n\n[nested]\ncount = 2\n"
+    );
     assert_eq!(eval("astral.intercept", "return tostring(tomlBad)"), "nil");
     assert_eq!(
         eval(
@@ -1686,7 +2194,11 @@ fn gateway_and_http_intercepts(work: &Path) {
         "217"
     );
     let local: Value = serde_json::from_str(messages.last().expect("local")).expect("local");
-    assert!(local["d"]["content"] == "hi" && local["d"]["flags"] == 64 && local["d"]["mentions"].is_array());
+    assert!(
+        local["d"]["content"] == "hi"
+            && local["d"]["flags"] == 64
+            && local["d"]["mentions"].is_array()
+    );
     assert_eq!(local["d"]["embeds"][0]["title"], "x");
     assert_eq!(local["d"]["timestamp"].as_str().map(str::len), Some(32));
     assert_eq!(
@@ -1703,7 +2215,11 @@ fn gateway_and_http_intercepts(work: &Path) {
     let changed = recorded(&dispatched);
     let edited: Value = serde_json::from_str(&changed[changed.len() - 2]).expect("edited");
     let deleted: Value = serde_json::from_str(&changed[changed.len() - 1]).expect("deleted");
-    assert!(edited["t"] == "MESSAGE_UPDATE" && edited["d"]["content"] == "edited" && edited["d"]["id"] == local["d"]["id"]);
+    assert!(
+        edited["t"] == "MESSAGE_UPDATE"
+            && edited["d"]["content"] == "edited"
+            && edited["d"]["id"] == local["d"]["id"]
+    );
     assert!(deleted["t"] == "MESSAGE_DELETE" && deleted["d"]["channel_id"] == "100000000000000002");
     assert_eq!(
         process(r#"{"op":0,"t":"MESSAGE_DELETE","d":{"id":"5"}}"#).expect("dropped")["t"],
@@ -1716,14 +2232,27 @@ fn gateway_and_http_intercepts(work: &Path) {
     assert!(process(r#"{"op":0,"t":"PRESENCE_UPDATE","d":{}}"#).is_none());
     assert!(process(r#"{"op":11,"t":null,"d":null}"#).is_none());
     assert_eq!(
-        process(r#"{"op":0,"d":{"user_id":"7","t":"PRESENCE_UPDATE"},"t":"TYPING_START"}"#).expect("tagged")["d"]["tagged"],
+        process(r#"{"op":0,"d":{"user_id":"7","t":"PRESENCE_UPDATE"},"t":"TYPING_START"}"#)
+            .expect("tagged")["d"]["tagged"],
         true
     );
     assert_eq!(eval("astral.intercept", "return #seen"), "3");
-    assert!(http::wants_http("GET", "discord.com", "/api/v9/gifs/search"));
-    assert!(!http::wants_http("GET", "example.com", "/api/v9/gifs/search"));
+    assert!(http::wants_http(
+        "GET",
+        "discord.com",
+        "/api/v9/gifs/search"
+    ));
+    assert!(!http::wants_http(
+        "GET",
+        "example.com",
+        "/api/v9/gifs/search"
+    ));
     assert!(http::wants_http("GET", "discord.com", "/api/v9/users/@me"));
-    assert!(!http::wants_http("GET", "discord.com", "/api/v9/users/@me/settings"));
+    assert!(!http::wants_http(
+        "GET",
+        "discord.com",
+        "/api/v9/users/@me/settings"
+    ));
     let mut search = request(
         "GET",
         "https://discord.com/api/v9/gifs/search?q=cat",
@@ -1733,7 +2262,10 @@ fn gateway_and_http_intercepts(work: &Path) {
     );
     let decision = http::intercept_request(&mut search);
     assert!(decision.changed && decision.response.is_none());
-    assert_eq!(search.url, "https://discord.com/api/v9/gifs/search?q=cat&provider=tenor");
+    assert_eq!(
+        search.url,
+        "https://discord.com/api/v9/gifs/search?q=cat&provider=tenor"
+    );
     assert_eq!(eval("astral.intercept", "return tostring(auth)"), "nil");
     assert!(
         search
@@ -1755,9 +2287,17 @@ fn gateway_and_http_intercepts(work: &Path) {
             .map(Vec::len),
         Some(2)
     );
-    let mut interaction = request("POST", "https://discord.com/api/v9/interactions", "/api/v9/interactions", &[], "{}");
+    let mut interaction = request(
+        "POST",
+        "https://discord.com/api/v9/interactions",
+        "/api/v9/interactions",
+        &[],
+        "{}",
+    );
     assert_eq!(
-        http::intercept_request(&mut interaction).response.map(|response| response.status),
+        http::intercept_request(&mut interaction)
+            .response
+            .map(|response| response.status),
         Some(204)
     );
     let mut sticker = request(
@@ -1774,7 +2314,10 @@ fn gateway_and_http_intercepts(work: &Path) {
                 break;
             }
         }
-        eval("astral.intercept", "astral.net.release(held, {body = 'released'})");
+        eval(
+            "astral.intercept",
+            "astral.net.release(held, {body = 'released'})",
+        );
     });
     let held = http::intercept_request(&mut sticker);
     releaser.join().expect("releaser");
@@ -1831,7 +2374,10 @@ fn commands(work: &Path) {
         ),
         "3 you said hey false false"
     );
-    assert_eq!(eval("astral.commands-test", "return last"), "100000000000000003");
+    assert_eq!(
+        eval("astral.commands-test", "return last"),
+        "100000000000000003"
+    );
     let index = request(
         "GET",
         "https://discord.com/api/v9/channels/1/application-command-index",
@@ -1865,21 +2411,33 @@ fn commands(work: &Path) {
         None
     );
     assert_eq!(
-        astral_core::app::network::command_icon("https://cdn.discordapp.com/app-icons/1000000000000000001/astral.webp?size=96"),
+        astral_core::app::network::command_icon(
+            "https://cdn.discordapp.com/app-icons/1000000000000000001/astral.webp?size=96"
+        ),
         Some("https://astral.llc/icon.png".to_owned())
     );
-    assert_eq!(listed["application_commands"].as_array().map(Vec::len), Some(3));
+    assert_eq!(
+        listed["application_commands"].as_array().map(Vec::len),
+        Some(3)
+    );
     let echo = json!({"type": 2, "application_id": "1000000000000000001", "channel_id": "100000000000000002", "data": {"name": "echo", "options": [{"name": "text", "type": 3, "value": "hi"}]}});
-    let multipart = format!("--x\r\nContent-Disposition: form-data; name=\"payload_json\"\r\n\r\n{echo}\r\n--x--\r\n");
+    let multipart = format!(
+        "--x\r\nContent-Disposition: form-data; name=\"payload_json\"\r\n\r\n{echo}\r\n--x--\r\n"
+    );
     let mut interaction = request(
         "POST",
         "https://discord.com/api/v9/interactions",
         "/api/v9/interactions",
-        &[("content-type", "multipart/form-data; boundary=x"), ("authorization", "secret")],
+        &[
+            ("content-type", "multipart/form-data; boundary=x"),
+            ("authorization", "secret"),
+        ],
         &multipart,
     );
     assert_eq!(
-        http::intercept_request(&mut interaction).response.map(|response| response.status),
+        http::intercept_request(&mut interaction)
+            .response
+            .map(|response| response.status),
         Some(204)
     );
     let local: Value = serde_json::from_str(&last(&dispatched).expect("local")).expect("local");
@@ -1891,12 +2449,18 @@ fn commands(work: &Path) {
         "POST",
         "https://discord.com/api/v9/interactions",
         "/api/v9/interactions",
-        &[("content-type", "application/json"), ("authorization", "secret")],
+        &[
+            ("content-type", "application/json"),
+            ("authorization", "secret"),
+        ],
         &post.to_string(),
     );
     let sent = http::intercept_request(&mut sending);
     assert!(sent.changed && sent.response.is_none());
-    assert_eq!(sending.url, "https://discord.com/api/v9/channels/100000000000000002/messages");
+    assert_eq!(
+        sending.url,
+        "https://discord.com/api/v9/channels/100000000000000002/messages"
+    );
     let body = String::from_utf8_lossy(&sending.body);
     assert!(body.contains("PNGDATA") && body.contains(r#""filename":"card.png""#));
     assert!(body.contains("MP4DATA") && body.contains(r#""filename":"clip.mp4""#));
@@ -1927,7 +2491,10 @@ fn commands(work: &Path) {
         .filter(|event| event["t"] == "INTERACTION_SUCCESS")
         .collect::<Vec<_>>();
     assert_eq!(successes.len(), successes_before_response + 1);
-    assert_eq!(successes.last().unwrap()["d"]["nonce"], "200000000000000099");
+    assert_eq!(
+        successes.last().unwrap()["d"]["nonce"],
+        "200000000000000099"
+    );
     stop_host();
 }
 
@@ -1942,7 +2509,10 @@ fn slider_settings_and_navigation(work: &Path) {
     );
     let handle = developer_settings(&root);
     start_host(&root, handle, None);
-    assert_eq!(eval("astral.slider-test", "return astral.settings.values.dim"), "55");
+    assert_eq!(
+        eval("astral.slider-test", "return astral.settings.values.dim"),
+        "55"
+    );
     support::configure_category();
     support::configure_pages(handle, "0.0.1");
     let overview = support::batch::Batch::overview();
@@ -1950,7 +2520,13 @@ fn slider_settings_and_navigation(work: &Path) {
         bytes: core::ptr::null_mut(),
         length: 0,
     };
-    unsafe { astral_core::wire::rewrite::astral_settings_rewrite(overview.0.as_ptr(), overview.0.len(), &raw mut buffer) };
+    unsafe {
+        astral_core::wire::rewrite::astral_settings_rewrite(
+            overview.0.as_ptr(),
+            overview.0.len(),
+            &raw mut buffer,
+        )
+    };
     unsafe { astral_core::wire::rewrite::astral_wire_buffer_free(&raw mut buffer) };
     unsafe extern "C" fn deliver(_: *const u8, _: usize) {}
     unsafe extern "C" fn with_wire(work: navigator::Work, context: *mut core::ffi::c_void) {
@@ -1963,7 +2539,13 @@ fn slider_settings_and_navigation(work: &Path) {
     update.put_children(5, &[6, 100]);
     let incoming = unsafe { std::slice::from_raw_parts(update.bytes, update.length) };
     assert_eq!(
-        unsafe { astral_core::wire::rewrite::astral_settings_rewrite(incoming.as_ptr(), incoming.len(), &raw mut buffer) },
+        unsafe {
+            astral_core::wire::rewrite::astral_settings_rewrite(
+                incoming.as_ptr(),
+                incoming.len(),
+                &raw mut buffer,
+            )
+        },
         1
     );
     update.discard();
@@ -1971,24 +2553,48 @@ fn slider_settings_and_navigation(work: &Path) {
     assert!(navigator::open());
 
     navigator::slide_position("astral.slider.18.number.dim", 13.0);
-    assert_eq!(eval("astral.slider-test", "return astral.settings.values.dim"), "65");
+    assert_eq!(
+        eval("astral.slider-test", "return astral.settings.values.dim"),
+        "65"
+    );
     navigator::slide_position("astral.slider.18.number.dim", 100.0);
-    assert_eq!(eval("astral.slider-test", "return astral.settings.values.dim"), "90");
+    assert_eq!(
+        eval("astral.slider-test", "return astral.settings.values.dim"),
+        "90"
+    );
     navigator::slide("astral.slider.18.number.dim", f64::NAN);
-    assert_eq!(eval("astral.slider-test", "return astral.settings.values.dim"), "90");
+    assert_eq!(
+        eval("astral.slider-test", "return astral.settings.values.dim"),
+        "90"
+    );
     let mut replaced = astral_core::wire::out::Out::batch();
     replaced.remove(&[10]);
     let incoming = unsafe { std::slice::from_raw_parts(replaced.bytes, replaced.length) };
-    unsafe { astral_core::wire::rewrite::astral_settings_rewrite(incoming.as_ptr(), incoming.len(), &raw mut buffer) };
+    unsafe {
+        astral_core::wire::rewrite::astral_settings_rewrite(
+            incoming.as_ptr(),
+            incoming.len(),
+            &raw mut buffer,
+        )
+    };
     replaced.discard();
     unsafe { astral_core::wire::rewrite::astral_wire_buffer_free(&raw mut buffer) };
     assert!(navigator::open());
     assert!(navigator::back() && !navigator::open());
     navigator::tap("settings.row.astral.plugin-settings:astral.slider-test");
-    assert_ne!(unsafe { astral_core::wire::pages::astral_page_pop(&raw mut buffer) }, 0);
+    assert_ne!(
+        unsafe { astral_core::wire::pages::astral_page_pop(&raw mut buffer) },
+        0
+    );
     unsafe { astral_core::wire::rewrite::astral_wire_buffer_free(&raw mut buffer) };
     assert!(!navigator::open() && !navigator::back());
-    unsafe { astral_core::wire::rewrite::astral_settings_rewrite(overview.0.as_ptr(), overview.0.len(), &raw mut buffer) };
+    unsafe {
+        astral_core::wire::rewrite::astral_settings_rewrite(
+            overview.0.as_ptr(),
+            overview.0.len(),
+            &raw mut buffer,
+        )
+    };
     unsafe { astral_core::wire::rewrite::astral_wire_buffer_free(&raw mut buffer) };
     navigator::tap("settings.row.astral.plugin-settings:astral.slider-test");
     assert!(navigator::open());
@@ -1996,7 +2602,13 @@ fn slider_settings_and_navigation(work: &Path) {
     closed.remove(&[10]);
     closed.put_children(5, &[6]);
     let incoming = unsafe { std::slice::from_raw_parts(closed.bytes, closed.length) };
-    unsafe { astral_core::wire::rewrite::astral_settings_rewrite(incoming.as_ptr(), incoming.len(), &raw mut buffer) };
+    unsafe {
+        astral_core::wire::rewrite::astral_settings_rewrite(
+            incoming.as_ptr(),
+            incoming.len(),
+            &raw mut buffer,
+        )
+    };
     closed.discard();
     unsafe { astral_core::wire::rewrite::astral_wire_buffer_free(&raw mut buffer) };
     assert!(!navigator::open());
@@ -2016,15 +2628,27 @@ fn text_settings(work: &Path) {
     let handle = developer_settings(&root);
     start_host(&root, handle, None);
     let plugin_id = "astral.text-setting-test";
-    assert_eq!(eval(plugin_id, "return astral.settings.values.rules"), "first => second");
+    assert_eq!(
+        eval(plugin_id, "return astral.settings.values.rules"),
+        "first => second"
+    );
     assert_eq!(eval(plugin_id, "return astral.time.now_ms() > 0"), "true");
     let plugins = lua_host::plugins_json();
     assert_eq!(plugins.as_array().map(Vec::len), Some(1));
     assert_eq!(plugins[0]["textSettings"][0]["maxLength"], 64);
-    assert_eq!(plugins[0]["switches"][0]["options"].as_array().map(Vec::len), Some(40));
+    assert_eq!(
+        plugins[0]["switches"][0]["options"]
+            .as_array()
+            .map(Vec::len),
+        Some(40)
+    );
     support::on_page("editText", |arguments, reply| {
         assert_eq!(
-            (text_at(arguments, 0), text_at(arguments, 1), arguments[2].as_u64()),
+            (
+                text_at(arguments, 0),
+                text_at(arguments, 1),
+                arguments[2].as_u64()
+            ),
             ("Rules".to_owned(), "first => second".to_owned(), Some(64))
         );
         if let Some(reply) = reply {
@@ -2035,7 +2659,10 @@ fn text_settings(work: &Path) {
     support::configure_pages(handle, "0.0.1");
     let route = format!("plugin-settings:{plugin_id}");
     let page = model(&route);
-    assert_eq!(page["sections"][1]["rows"][39]["key"], "choice.language.lang-40");
+    assert_eq!(
+        page["sections"][1]["rows"][39]["key"],
+        "choice.language.lang-40"
+    );
     assert_eq!(
         (
             page["sections"][0]["rows"][1]["key"].as_str(),
@@ -2053,19 +2680,38 @@ fn text_settings(work: &Path) {
             .as_str()
             .is_some_and(|icon| icon.starts_with("data:image/png;base64,"))
     );
-    action("plugin-color:astral.text-setting-test:tint", "swatch.5865F2", support::changed());
-    assert_eq!(eval(plugin_id, "return astral.settings.values.tint"), "#5865F2");
+    action(
+        "plugin-color:astral.text-setting-test:tint",
+        "swatch.5865F2",
+        support::changed(),
+    );
+    assert_eq!(
+        eval(plugin_id, "return astral.settings.values.tint"),
+        "#5865F2"
+    );
     ui::set_text(plugin_id, "tint", "blue");
-    assert_eq!(eval(plugin_id, "return astral.settings.values.tint"), "#5865F2");
+    assert_eq!(
+        eval(plugin_id, "return astral.settings.values.tint"),
+        "#5865F2"
+    );
     action(&route, "choice.language.lang-40", support::changed());
-    assert_eq!(eval(plugin_id, "return astral.settings.values.language"), "lang-40");
+    assert_eq!(
+        eval(plugin_id, "return astral.settings.values.language"),
+        "lang-40"
+    );
     assert_eq!(page["sections"][0]["rows"][0]["key"], "text.rules");
     let changed = recorder::<()>();
     let record = changed.clone();
     action(&route, "text.rules", Arc::new(move || push(&record, ())));
     assert_eq!(recorded(&changed).len(), 1);
-    assert_eq!(eval(plugin_id, "return astral.settings.values.rules"), "first => third");
-    assert_eq!(eval(plugin_id, "return astral.state.changed"), "first => third");
+    assert_eq!(
+        eval(plugin_id, "return astral.settings.values.rules"),
+        "first => third"
+    );
+    assert_eq!(
+        eval(plugin_id, "return astral.state.changed"),
+        "first => third"
+    );
     stop_host();
     support::reset_pages();
 }
@@ -2079,7 +2725,11 @@ const PERMISSION_MAP_HEADER: &str = "[permissions]\n";
 const PERMISSION_PROBE: &str = "local lines = {}\nlocal noop = function() end\nPROBE_ARGUMENTS = { {}, { '1' }, { {} }, { '1', noop }, { {}, noop }, { '1', '1' }, { '1', {} }, { '1', '1', noop }, { '1', {}, noop }, { 1, noop } }\nSHAPED_ARGUMENTS = { ['astral.ui.mount'] = { { function() return { items = {} } end, {}, {} } } }\nlocal function probe(path, value, depth)\n  if depth > 3 then return end\n  local keys = {}\n  for key in pairs(value) do if type(key) == 'string' and key:match('^[a-z][a-z0-9_]*$') then keys[#keys + 1] = key end end\n  table.sort(keys)\n  for _, key in ipairs(keys) do\n    local child, name = value[key], path .. '.' .. key\n    if type(child) == 'function' then\n      local needed\n      for _, arguments in ipairs(SHAPED_ARGUMENTS[name] or PROBE_ARGUMENTS) do\n        local _, problem = pcall(child, table.unpack(arguments, 1, 3))\n        needed = tostring(problem):match(\"permission '([%w._]+)' is not declared\")\n        if needed then break end\n      end\n      if needed then lines[#lines + 1] = string.format('\"%s\" = \"%s\"', name, needed) end\n    elseif type(child) == 'table' and name != 'astral.enums' then probe(name, child, depth + 1) end\n  end\nend\nprobe('astral', astral, 0)\nreturn table.concat(lines, '\\n')";
 
 fn sdk_functions() -> std::collections::BTreeSet<String> {
-    let sdk = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../sdk/library/astral.lua")).expect("sdk");
+    let sdk = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../sdk/library/astral.lua"
+    ))
+    .expect("sdk");
     sdk.lines()
         .filter_map(|line| line.strip_prefix("function "))
         .filter_map(|rest| rest.split('(').next())
@@ -2092,7 +2742,12 @@ fn plugin_images(work: &Path) {
     use astral_core::support::image_cache;
     let root = work.join("images-host");
     image_cache::configure(&root.join("image-cache"));
-    plugin(&root, "fetcher", &manifest("astral.images-fetcher", &["network"]), "return true");
+    plugin(
+        &root,
+        "fetcher",
+        &manifest("astral.images-fetcher", &["network"]),
+        "return true",
+    );
     plugin(
         &root,
         "discord",
@@ -2115,7 +2770,9 @@ fn plugin_images(work: &Path) {
     assert_eq!(
         eval(
             "astral.images-fetcher",
-            &format!("astral.images.prefetch({{'{url}'}}) astral.images.unpin('{url}') return 'ok'")
+            &format!(
+                "astral.images.prefetch({{'{url}'}}) astral.images.unpin('{url}') return 'ok'"
+            )
         ),
         "ok"
     );
@@ -2132,8 +2789,18 @@ fn plugin_images(work: &Path) {
 
 fn plugin_secrets(work: &Path) {
     let root = work.join("secrets-host");
-    plugin(&root, "keeper", &manifest("astral.secrets-keeper", &["secrets"]), "return true");
-    plugin(&root, "outsider", &manifest("astral.secrets-outsider", &[]), "return true");
+    plugin(
+        &root,
+        "keeper",
+        &manifest("astral.secrets-keeper", &["secrets"]),
+        "return true",
+    );
+    plugin(
+        &root,
+        "outsider",
+        &manifest("astral.secrets-outsider", &[]),
+        "return true",
+    );
     let vault: Arc<Mutex<std::collections::BTreeMap<String, String>>> = Arc::default();
     let writes = vault.clone();
     on("writeSecret", move |arguments| {
@@ -2162,8 +2829,17 @@ fn plugin_secrets(work: &Path) {
         ),
         "trueabctruenilfalse"
     );
-    assert!(eval("astral.secrets-outsider", "return select(2, pcall(astral.secrets.get, 'token'))").contains("permission 'secrets'"));
-    eval("astral.secrets-keeper", "astral.secrets.set('kept', 'v') return true");
+    assert!(
+        eval(
+            "astral.secrets-outsider",
+            "return select(2, pcall(astral.secrets.get, 'token'))"
+        )
+        .contains("permission 'secrets'")
+    );
+    eval(
+        "astral.secrets-keeper",
+        "astral.secrets.set('kept', 'v') return true",
+    );
     stop_host();
     assert_eq!(
         vault.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
@@ -2204,7 +2880,10 @@ fn plugin_conflicts(work: &Path) {
     start_host(&root, developer_settings(&root), None);
     let target = patch_target(c"composer.gift", c"view", "composer.gift".len(), 0, 0);
     let mut patch = AstralNodePatch::default();
-    assert_eq!(unsafe { nodes::astral_lua_patch_node(&raw const target, &raw mut patch) }, 1);
+    assert_eq!(
+        unsafe { nodes::astral_lua_patch_node(&raw const target, &raw mut patch) },
+        1
+    );
     let mut send = request(
         "POST",
         "https://discord.com/api/v9/channels/1/messages",
@@ -2213,7 +2892,9 @@ fn plugin_conflicts(work: &Path) {
         "{}",
     );
     assert_eq!(
-        http::intercept_request(&mut send).response.map(|response| response.status),
+        http::intercept_request(&mut send)
+            .response
+            .map(|response| response.status),
         Some(200)
     );
     let plugins = lua_host::plugins_json();
@@ -2228,17 +2909,34 @@ fn plugin_conflicts(work: &Path) {
     let first = conflicts("astral.conflict-first");
     let on = first[0]["on"].as_array().cloned().unwrap_or_default();
     assert_eq!(first[0]["id"], "astral.conflict-second");
-    assert!(on.contains(&json!("ui.patch composer.gift background")), "{first}");
-    assert!(on.contains(&json!("net.intercept POST /channels/%d+/messages$")), "{first}");
-    assert_eq!(conflicts("astral.conflict-second")[0]["id"], "astral.conflict-first");
+    assert!(
+        on.contains(&json!("ui.patch composer.gift background")),
+        "{first}"
+    );
+    assert!(
+        on.contains(&json!("net.intercept POST /channels/%d+/messages$")),
+        "{first}"
+    );
+    assert_eq!(
+        conflicts("astral.conflict-second")[0]["id"],
+        "astral.conflict-first"
+    );
     assert_eq!(conflicts("astral.conflict-reader"), json!([]));
 }
 
 fn runtime_surface_matches_the_sdk(work: &Path) {
     let root = work.join("surface-host");
-    plugin(&root, "surface", &manifest("astral.surface", &[]), "return true");
+    plugin(
+        &root,
+        "surface",
+        &manifest("astral.surface", &[]),
+        "return true",
+    );
     start_host(&root, developer_settings(&root), None);
-    let runtime: std::collections::BTreeSet<String> = eval("astral.surface", SURFACE_WALKER).lines().map(str::to_owned).collect();
+    let runtime: std::collections::BTreeSet<String> = eval("astral.surface", SURFACE_WALKER)
+        .lines()
+        .map(str::to_owned)
+        .collect();
     let permissions = eval("astral.surface", PERMISSION_PROBE);
     let documented = sdk_functions();
     let undocumented: Vec<&String> = runtime.difference(&documented).collect();
@@ -2251,7 +2949,10 @@ fn runtime_surface_matches_the_sdk(work: &Path) {
         undocumented.is_empty(),
         "add these to packages/sdk/library/astral.lua: {undocumented:?}"
     );
-    assert!(missing.is_empty(), "the SDK declares functions the runtime lacks: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "the SDK declares functions the runtime lacks: {missing:?}"
+    );
     let map_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../sdk/permissions.toml");
     let expected = format!("{PERMISSION_MAP_HEADER}{permissions}\n");
     if std::env::var_os("ASTRAL_UPDATE_PERMISSIONS").is_some() {

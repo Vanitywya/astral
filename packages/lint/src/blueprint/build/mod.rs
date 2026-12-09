@@ -4,8 +4,8 @@ use serde_json::{Map, Value, json};
 
 use super::graph::{End, Graph, Link, Node};
 use super::origin::origin;
-use crate::syntax::{print_bindings, print_expression, print_parameters};
 use crate::syntax::tree::{Block, Expression, Function, Part, Statement, StatementKind};
+use crate::syntax::{print_bindings, print_expression, print_parameters};
 
 const INLINE_LIMIT: usize = 40;
 pub const ROOT_KEY: &str = "main";

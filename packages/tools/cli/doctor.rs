@@ -63,6 +63,7 @@ fn tool_output(binary: &str, arguments: &[&str]) -> Result<Vec<String>, String> 
     if !on_path(binary) {
         return Err("not on PATH".into());
     }
+
     let output = Command::new(binary)
         .args(arguments)
         .output()
@@ -70,9 +71,11 @@ fn tool_output(binary: &str, arguments: &[&str]) -> Result<Vec<String>, String> 
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     let text = text.trim().to_owned();
+
     if !output.status.success() && text.is_empty() {
         return Err(output.status.to_string());
     }
+
     Ok(text.lines().map(str::to_owned).collect())
 }
 
@@ -93,15 +96,18 @@ pub fn version_matches(output: &str, pinned: &str) -> bool {
         Some(minor) => format!(r"{}\.[0-9]+", regex::escape(minor)),
         None => regex::escape(pinned),
     };
+
     regex::Regex::new(&format!(r"(^|[^0-9.]){pattern}($|[^0-9.])"))
         .is_ok_and(|expression| expression.is_match(output))
 }
 
 pub fn minor_of(version: &str) -> String {
     let parts: Vec<&str> = version.splitn(3, '.').collect();
+
     if parts.len() < 2 {
         return version.to_owned();
     }
+
     format!("{}.{}", parts[0], parts[1])
 }
 
@@ -109,12 +115,15 @@ fn check_pinned(binary: &'static str, pinned: String) -> Check {
     Box::new(move || {
         let lines = tool_output(binary, &["--version"])?;
         let version = lines.last().map_or("", |line| line.trim()).to_owned();
+
         if pinned.is_empty() || version_matches(&version, &pinned) {
             return Ok(version);
         }
+
         if version_matches(&version, &format!(r"{}.[0-9]+", minor_of(&pinned))) {
             return Ok(format!("{version} (CI pins {pinned}; same minor)"));
         }
+
         Err(format!("found {version}, CI pins {pinned}"))
     })
 }
@@ -133,6 +142,7 @@ fn check_vendor() -> Result<String, String> {
     if !repo::path(&["vendor", "pluto", "src", "lua.h"]).exists() {
         return Err("missing vendor/pluto/src/lua.h".into());
     }
+
     Ok("pluto".into())
 }
 
@@ -145,11 +155,13 @@ fn check_ios_sdk() -> Result<String, String> {
         )
         .map(|path| path.trim().to_owned());
     }
+
     crate::ios_toolchain::sdk().map(|path| path.display().to_string())
 }
 
 fn check_ndk() -> Result<String, String> {
     let toolchain = android::ndk_toolchain("")?;
+
     Ok(toolchain
         .ancestors()
         .nth(5)
@@ -167,9 +179,11 @@ fn check_vphone_api() -> Result<String, String> {
         .is_some_and(|address| {
             TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok()
         });
+
     if !reachable {
         return Err(format!("nothing listening on {}", client.address));
     }
+
     Ok(client.address)
 }
 
@@ -180,13 +194,16 @@ fn machine_file(name: &str) -> PathBuf {
 fn check_vphone_preset() -> Result<String, String> {
     let preset = std::fs::read_to_string(machine_file("PatchPreset.plist"))
         .map_err(|_| "no vphone machine; run astral vphone create".to_owned())?;
+
     if preset.contains(ADHOC_ADMISSION) {
         return Err(format!(
             "the machine keeps {ADHOC_ADMISSION}, so ElleKit kills ad-hoc signed binaries"
         ));
     }
+
     let selection =
         std::fs::read_to_string(machine_file("PatchSelection.plist")).unwrap_or_default();
+
     Ok(if selection.contains("standard-adhoc") {
         "standard-adhoc".into()
     } else {
@@ -197,14 +214,17 @@ fn check_vphone_preset() -> Result<String, String> {
 fn jailbroken() -> Result<(Client, String), String> {
     let client = Client::new()?;
     let root = vphone_deploy::jailbreak_root(&client)?;
+
     Ok((client, root))
 }
 
 fn check_vphone_ellekit() -> Result<String, String> {
     let (client, root) = jailbroken()?;
+
     if !client.exists(&format!("{root}/usr/lib"), "TweakLoader.dylib") {
         return Err("ElleKit is not installed".into());
     }
+
     let status = vphone_ssh::run(
         "vphone",
         &format!(
@@ -213,11 +233,13 @@ fn check_vphone_ellekit() -> Result<String, String> {
         ),
         false,
     )?;
+
     if !status.contains("Dhinak") {
         return Err(
             "ElleKit is not OwnGoal's build; the roothide repo's crashes in libinjector".into(),
         );
     }
+
     Ok(status
         .lines()
         .find_map(|line| line.strip_prefix("Version: "))
@@ -230,9 +252,11 @@ fn check_vphone_ellekit() -> Result<String, String> {
 fn check_vphone_tweak() -> Result<String, String> {
     let (client, root) = jailbroken()?;
     let tweaks = format!("{root}/usr/lib/TweakInject");
+
     if !client.exists(&tweaks, "astral.dylib") || !client.exists(&tweaks, "astral.plist") {
         return Err("astral is not in TweakInject".into());
     }
+
     Ok("TweakInject/astral.dylib".into())
 }
 
@@ -241,13 +265,16 @@ fn check_vphone_discord() -> Result<String, String> {
     let info = client
         .call("apps.info", json!({ "bundle_id": DISCORD_BUNDLE_ID }))
         .map_err(|_| "Discord is not installed".to_owned())?;
+
     let field = |name: &str| {
         info.get(name)
             .and_then(|value| value.as_str())
             .unwrap_or_default()
             .to_owned()
     };
+
     let version = field("version");
+
     if client.exists(
         &format!("{}/Frameworks", field("bundle_path")),
         "astral.dylib",
@@ -256,6 +283,7 @@ fn check_vphone_discord() -> Result<String, String> {
             "Discord {version} has astral built in, so the tweak would load twice"
         ));
     }
+
     Ok(format!("stock Discord {version}"))
 }
 
@@ -277,9 +305,11 @@ fn check_single_vm() -> Result<String, String> {
 
 fn check_disk() -> Result<String, String> {
     let free = vphone::free_gigabytes(&repo::path(&[]));
+
     if free < MINIMUM_FREE_GIGABYTES {
         return Err(format!("{free} GB free"));
     }
+
     Ok(format!("{free} GB free"))
 }
 
@@ -346,6 +376,7 @@ fn diagnoses(pins: &std::collections::BTreeMap<String, String>) -> Vec<Diagnosis
             "run: brew install actionlint",
         ),
     ];
+
     for (binary, _) in PINNED_TOOLS {
         let pinned = pins.get(binary).cloned().unwrap_or_default();
         let remedy = format!("install {binary} {pinned} to match CI");
@@ -356,6 +387,7 @@ fn diagnoses(pins: &std::collections::BTreeMap<String, String>) -> Vec<Diagnosis
             &remedy,
         ));
     }
+
     items.extend([
         diagnosis(
             "ios sdk",
@@ -418,6 +450,7 @@ fn diagnoses(pins: &std::collections::BTreeMap<String, String>) -> Vec<Diagnosis
             &format!("free at least {MINIMUM_FREE_GIGABYTES} GB"),
         ),
     ]);
+
     items
 }
 
@@ -425,6 +458,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
     Flags::new("doctor").parse(arguments)?;
     let workflow = repo::read(&repo::path(&[".github", "workflows", "ci.yml"]))?;
     let mut failed = 0;
+
     for item in diagnoses(&pins_from(&workflow)) {
         match (item.check)() {
             Ok(detail) => println!("ok    {:<22} {detail}", item.name),
@@ -435,8 +469,10 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
             Err(error) => println!("warn  {:<22} {error}; {}", item.name, item.remedy),
         }
     }
+
     if failed > 0 {
         return Err(format!("{failed} required checks failed"));
     }
+
     Ok(())
 }
