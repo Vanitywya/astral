@@ -1,7 +1,6 @@
 pub mod changelog;
 pub mod cloud;
 pub mod debug;
-pub mod debug_alt;
 mod dev;
 pub mod dev_server;
 mod discord;
@@ -12,7 +11,6 @@ pub mod guest_event;
 pub mod guest_source;
 pub mod hook_cache;
 pub mod host;
-pub mod inspector;
 pub mod launch;
 pub mod links;
 pub mod network;
@@ -26,7 +24,7 @@ pub mod pressable;
 pub mod recovery;
 pub mod reply_jump;
 mod reports;
-pub mod sheet_text;
+pub mod runtime;
 pub mod star_prompt;
 pub mod state;
 mod theme;
@@ -52,6 +50,8 @@ use crate::wire::pages::AstralRowSpec;
 
 pub use self::host::{Bridge, set_bridge};
 pub use self::platform::picked_media_fetched;
+pub use crate::lua::host::{debug_alt, inspector, sheet_text};
+pub use crate::wire::ids::{last_press, remember_press};
 
 const IDENTIFIER_CAPACITY: usize = 128;
 const COMPOSER_EVENT_LIMIT: usize = 65_536;
@@ -198,11 +198,11 @@ fn launch_environment(launch: &Launch) -> Value {
 }
 
 pub fn prepare(launch: Launch) -> &'static App {
+    runtime::install();
     if let Some(current) = app() {
         return current;
     }
     let _span = trace::span("prepare");
-    wire_runtime::install();
     install_category();
     let state = launch.state_directory.clone();
     let environment = launch_environment(&launch);
@@ -388,8 +388,6 @@ fn identifier_of(node: i32) -> Option<String> {
     let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
     Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
 }
-
-pub use crate::wire::ids::{last_press, remember_press};
 
 pub fn press(node: i32) -> Option<pressable::Pressable> {
     let identifier = identifier_of(node)?;
