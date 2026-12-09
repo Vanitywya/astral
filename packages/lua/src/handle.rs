@@ -200,6 +200,12 @@ impl Lua {
         unsafe { crate::json::push_json(self.as_ptr(), value, depth) }
     }
 
+    /// Pushes `value` as Lua data, catching errors such as running out of memory; on failure
+    /// nothing is pushed.
+    pub fn push_json_protected(&mut self, value: &Value, depth: i32) -> bool {
+        unsafe { crate::json::push_json_protected(self.as_ptr(), value, depth) }
+    }
+
     pub fn to_json(&mut self, index: c_int, depth: i32) -> Option<Value> {
         unsafe { crate::json::to_json(self.as_ptr(), index, depth) }
     }

@@ -1,5 +1,3 @@
-use serde_json::Value;
-
 use super::Lua;
 use crate::api::{self as lua, CFunction};
 use crate::host::Plugin;
@@ -18,12 +16,6 @@ impl Lua {
     /// Pops a table and sets it as the metatable of the value at `index`.
     pub fn set_metatable(&mut self, index: core::ffi::c_int) {
         unsafe { lua::lua_setmetatable(self.as_ptr(), index) };
-    }
-
-    /// Pushes `value` as Lua, catching errors such as running out of memory; on failure nothing
-    /// is left on the stack.
-    pub fn push_json_protected(&mut self, value: &Value, depth: i32) -> bool {
-        unsafe { crate::json::push_json_protected(self.as_ptr(), value, depth) }
     }
 
     /// Pushes the `astral.enums` table.
