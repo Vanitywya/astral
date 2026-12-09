@@ -169,24 +169,20 @@ dependencies = [
  "astral-diagnostics",
  "astral-discord",
  "astral-graphics",
+ "astral-lua",
  "astral-network",
  "astral-support",
- "astral-types",
  "astral-wire",
  "divan",
  "ed25519-dalek",
- "flate2",
  "image",
  "libc",
- "regex-lite",
  "resvg",
  "semver",
  "serde",
  "serde_json",
- "sonic-rs",
  "toml",
  "ttf-parser",
- "unicode-segmentation",
  "workspace-hack",
  "zip",
 ]
@@ -303,6 +299,28 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "astral-lua"
+version = "0.11.0"
+dependencies = [
+ "astral-diagnostics",
+ "astral-discord",
+ "astral-graphics",
+ "astral-network",
+ "astral-support",
+ "astral-types",
+ "astral-wire",
+ "flate2",
+ "libc",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "sonic-rs",
+ "toml",
+ "unicode-segmentation",
+ "workspace-hack",
 ]
 
 [[package]]
