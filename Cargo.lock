@@ -142,44 +142,40 @@ dependencies = [
 ]
 
 [[package]]
-name = "astral-checks"
-version = "0.1.0"
+name = "astral-base"
+version = "0.11.0"
 dependencies = [
- "astral-core",
- "astral-devices",
- "astral-editor",
- "astral-lint",
- "astral-packaging",
- "astral-release",
- "astral-tools-support",
- "proc-macro2",
- "regex",
+ "libc",
+ "libsqlite3-sys",
+ "memchr",
+ "postcard",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "syn 2.0.119",
  "toml",
- "ureq 2.12.1",
+ "zip",
 ]
 
 [[package]]
 name = "astral-core"
 version = "0.12.0"
 dependencies = [
+ "astral-base",
  "astral-diagnostics",
  "astral-discord",
  "astral-graphics",
  "astral-lua",
- "astral-network",
- "astral-runtime",
- "astral-support",
  "astral-wire",
  "divan",
+ "ed25519-dalek",
  "image",
  "libc",
  "resvg",
+ "semver",
+ "serde",
  "serde_json",
  "toml",
+ "ttf-parser",
+ "zip",
 ]
 
 [[package]]
@@ -188,9 +184,7 @@ version = "0.1.0"
 dependencies = [
  "adb_client",
  "astral-core",
- "astral-packaging",
- "astral-release",
- "astral-tools-support",
+ "astral-tools-build",
  "base64 0.22.1",
  "plist",
  "ratatui",
@@ -208,7 +202,7 @@ dependencies = [
 name = "astral-diagnostics"
 version = "0.11.0"
 dependencies = [
- "astral-support",
+ "astral-base",
  "libc",
  "plist",
  "regex-lite",
@@ -221,30 +215,18 @@ dependencies = [
 name = "astral-discord"
 version = "0.11.0"
 dependencies = [
- "astral-support",
+ "astral-base",
  "serde_json",
  "toml",
-]
-
-[[package]]
-name = "astral-editor"
-version = "0.1.0"
-dependencies = [
- "astral-core",
- "astral-devices",
- "astral-lint",
- "astral-release",
- "astral-tools-support",
- "regex",
- "serde_json",
+ "ureq 3.5.2",
+ "zstd",
 ]
 
 [[package]]
 name = "astral-graphics"
 version = "0.11.0"
 dependencies = [
- "astral-support",
- "astral-types",
+ "astral-base",
  "image",
  "resvg",
  "serde_json",
@@ -293,12 +275,10 @@ dependencies = [
 name = "astral-lua"
 version = "0.11.0"
 dependencies = [
+ "astral-base",
  "astral-diagnostics",
  "astral-discord",
  "astral-graphics",
- "astral-network",
- "astral-support",
- "astral-types",
  "astral-wire",
  "flate2",
  "libc",
@@ -311,112 +291,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "astral-network"
-version = "0.11.0"
-dependencies = [
- "astral-support",
- "astral-types",
- "serde_json",
- "ureq 3.5.2",
- "zstd",
-]
-
-[[package]]
-name = "astral-packaging"
-version = "0.1.0"
-dependencies = [
- "astral-core",
- "astral-tools-support",
- "base64 0.22.1",
- "flate2",
- "plist",
- "ring",
- "serde",
- "serde_json",
- "sha1 0.10.7",
- "sha2 0.10.9",
- "toml",
- "zip",
-]
-
-[[package]]
-name = "astral-release"
-version = "0.1.0"
-dependencies = [
- "astral-core",
- "astral-packaging",
- "astral-tools-support",
- "base64 0.22.1",
- "ed25519-dalek",
- "flate2",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "toml",
-]
-
-[[package]]
-name = "astral-render"
-version = "0.1.0"
-dependencies = [
- "astral-core",
- "astral-tools-support",
- "resvg",
- "serde_json",
- "toml",
- "ttf-parser",
- "ureq 2.12.1",
-]
-
-[[package]]
-name = "astral-runtime"
-version = "0.11.0"
-dependencies = [
- "astral-diagnostics",
- "astral-discord",
- "astral-graphics",
- "astral-lua",
- "astral-network",
- "astral-support",
- "astral-wire",
- "ed25519-dalek",
- "libc",
- "semver",
- "serde",
- "serde_json",
- "toml",
- "ttf-parser",
- "zip",
-]
-
-[[package]]
-name = "astral-support"
-version = "0.11.0"
-dependencies = [
- "libc",
- "libsqlite3-sys",
- "memchr",
- "postcard",
- "serde",
- "serde_json",
- "toml",
- "zip",
-]
-
-[[package]]
 name = "astral-tools"
 version = "0.12.0"
 dependencies = [
- "astral-checks",
  "astral-core",
  "astral-devices",
- "astral-editor",
  "astral-lint",
- "astral-packaging",
- "astral-release",
- "astral-render",
- "astral-tools-support",
+ "astral-tools-build",
+ "astral-tools-checks",
  "base64 0.22.1",
  "ed25519-dalek",
  "flate2",
@@ -428,31 +310,54 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
+ "ttf-parser",
  "ureq 2.12.1",
  "zip",
 ]
 
 [[package]]
-name = "astral-tools-support"
+name = "astral-tools-build"
 version = "0.1.0"
 dependencies = [
+ "astral-core",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "flate2",
  "glob",
+ "plist",
+ "regex",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "toml",
  "zip",
 ]
 
 [[package]]
-name = "astral-types"
-version = "0.11.0"
+name = "astral-tools-checks"
+version = "0.1.0"
 dependencies = [
- "memchr",
+ "astral-core",
+ "astral-devices",
+ "astral-lint",
+ "astral-tools-build",
+ "proc-macro2",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "syn 2.0.119",
+ "toml",
+ "ureq 2.12.1",
 ]
 
 [[package]]
 name = "astral-wire"
 version = "0.11.0"
 dependencies = [
- "astral-support",
- "astral-types",
+ "astral-base",
  "divan",
  "serde_json",
 ]
