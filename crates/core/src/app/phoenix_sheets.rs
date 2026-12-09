@@ -296,6 +296,14 @@ impl Renderer<'_> {
                 );
         }
 
+        // Phoenix sizes a view without a width to its content, so a carded column fills the card, letting its rows
+        // and dividers span it.
+        let node = if text_field(item, "type") == "column" {
+            node.with(self.properties.width, Prop::Text(b"fill".to_vec()))
+        } else {
+            node
+        };
+
         card.child(node)
     }
 

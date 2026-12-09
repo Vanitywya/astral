@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
 use super::pages::{
-    ROW_ACTION, ROW_CHOICE, ROW_INFO, ROW_LINK, ROW_SELECTED, ROW_SWITCH, local_time, mana_asset,
-    page, row, section, with,
+    ROW_ACTION, ROW_CHOICE, ROW_DANGER, ROW_INFO, ROW_LINK, ROW_SELECTED, ROW_SWITCH, local_time,
+    mana_asset, page, row, section, with,
 };
 
 use crate::app::cloud::{self, Mode, Pending, account, device::KindSummary, merge::Strategy};
@@ -172,7 +172,7 @@ fn hero_rows(status: &Status) -> Vec<Value> {
         rows.push(row(
             "cloud-sign-in",
             tr("ASTRAL_CLOUD_SIGN_IN"),
-            &mana_asset("DiscordIcon"),
+            &mana_asset("ClydeIcon"),
             ROW_ACTION,
         ));
     } else if !status.choosing && !status.syncing {
@@ -317,7 +317,7 @@ fn account_rows() -> Vec<Value> {
             "cloud-delete",
             tr("ASTRAL_CLOUD_SYNC_DELETE"),
             "res://ic_mana_trash",
-            ROW_ACTION,
+            ROW_DANGER,
         ),
     ]
 }
