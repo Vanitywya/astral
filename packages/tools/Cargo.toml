@@ -23,6 +23,7 @@ name = "astral-dev"
 path = "cli/author_main.rs"
 
 [dependencies]
+astral-release = { path = "crates/astral-release" }
 astral-packaging = { path = "crates/astral-packaging" }
 astral-tools-support = { path = "crates/astral-tools-support" }
 astral-core = { path = "../core", default-features = false }

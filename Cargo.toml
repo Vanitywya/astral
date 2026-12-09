@@ -4,6 +4,7 @@ members = [
 	"packages/core",
 	"packages/tools",
 	"packages/tools/crates/astral-packaging",
+	"packages/tools/crates/astral-release",
 	"packages/tools/crates/astral-tools-support",
 	"packages/ios",
 	"packages/ios/groups",

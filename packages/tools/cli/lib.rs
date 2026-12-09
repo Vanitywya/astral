@@ -7,13 +7,9 @@ pub mod android_compat;
 pub mod android_module;
 pub mod api_diff;
 pub mod api_floor;
-pub mod apt_repo;
-pub mod apt_site;
 pub mod author;
 pub mod avd;
 pub mod bench_lua;
-pub mod bump;
-pub mod catalog;
 pub mod changes;
 pub mod check;
 pub mod create;
@@ -22,10 +18,8 @@ pub mod dev;
 pub mod dev_tui;
 pub mod device;
 pub mod discord_types;
-pub mod docs_site;
 pub mod doctor;
 pub mod editor;
-pub mod feed;
 pub mod fingerprint;
 pub mod framing;
 pub mod fuzz;
@@ -50,21 +44,14 @@ pub mod pgo;
 pub mod playground;
 pub mod plugin_tests;
 pub mod pluto;
-pub mod readme;
-pub mod release;
-pub mod release_notes;
 pub mod render;
 pub mod rust_magic;
 pub mod settings_schema;
 pub mod sideload;
-pub mod signing;
-pub mod site_meta;
 pub mod stage;
 pub mod stand_in;
 pub mod test;
-pub mod third_party;
 pub mod toml_get;
-pub mod version_bump;
 pub mod vphone;
 pub mod vphone_client;
 pub mod vphone_deploy;
@@ -76,5 +63,9 @@ pub mod workflows;
 pub use astral_packaging::{
     adhoc_sign, apk_patcher, apk_signing, axml, compat, deb_reader, deb_writer, ipa_archive,
     ipa_inject, java_keystore, macho, phoenix, wire_probe, zip_align,
+};
+pub use astral_release::{
+    apt_repo, apt_site, bump, catalog, docs_site, feed, readme, release, release_notes, signing,
+    site_meta, third_party, version_bump,
 };
 pub use astral_tools_support::{files, flags, problems, repo, sdk_files};
