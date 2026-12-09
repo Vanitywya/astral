@@ -2,7 +2,7 @@ use core::ffi::{c_char, c_int};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value, json};
@@ -36,14 +36,21 @@ struct State {
 
 static RETRY_PENDING: AtomicBool = AtomicBool::new(false);
 static RETRY_LOOP: Once = Once::new();
+static RETRY: OnceLock<fn()> = OnceLock::new();
+
+pub fn on_retry(retry: fn()) {
+    let _ = RETRY.set(retry);
+}
 
 fn start_miss_retries() {
     RETRY_LOOP.call_once(|| {
         std::thread::spawn(|| {
             loop {
                 std::thread::sleep(MISS_RETRY_INTERVAL);
-                if RETRY_PENDING.swap(false, Ordering::AcqRel) {
-                    crate::app::request_decoration_refresh();
+                if RETRY_PENDING.swap(false, Ordering::AcqRel)
+                    && let Some(retry) = RETRY.get()
+                {
+                    retry();
                 }
             }
         });
