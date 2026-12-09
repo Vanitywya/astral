@@ -13,11 +13,6 @@ impl Lua {
         }
     }
 
-    /// Pops a table and sets it as the metatable of the value at `index`.
-    pub fn set_metatable(&mut self, index: core::ffi::c_int) {
-        unsafe { lua::lua_setmetatable(self.as_ptr(), index) };
-    }
-
     /// Pushes the `astral.enums` table.
     pub fn push_enums(&mut self) {
         unsafe { crate::enums::push_all(self.as_ptr()) }
