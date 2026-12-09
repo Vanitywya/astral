@@ -2,18 +2,21 @@ pub mod api;
 pub mod bus;
 pub mod client;
 pub mod conflicts;
+pub mod debug_alt;
 pub mod events;
 pub mod exports;
 pub mod graphemes;
 pub mod hooks;
 pub mod http;
 pub mod images;
+pub mod inspector;
 pub mod install;
 pub mod nodes;
 pub mod outgoing;
 pub mod phoenix;
 pub mod regex;
 pub mod sheet_style;
+pub mod sheet_text;
 pub mod spans;
 pub mod text_style;
 pub mod timers;
@@ -21,7 +24,7 @@ pub mod ui;
 pub mod web_scripts;
 
 use crate::lua::enums::Event;
-use crate::plugins::capability::Capability;
+use crate::lua::plugins::capability::Capability;
 use crate::support::trace;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::ffi::{c_char, c_int};
@@ -33,8 +36,8 @@ use serde_json::{Value, json};
 
 use crate::lua::api::{self as lua, LuaState, NOREF};
 use crate::lua::json::push_json;
+use crate::lua::plugins::package::{self as plugin_package, Limits, Package};
 use crate::lua::sandbox::{Sandbox, astral_lua_sandbox_free, astral_lua_sandbox_new};
-use crate::plugins::package::{self as plugin_package, Limits, Package};
 use crate::settings::store::{AstralSettingsHandle, Store};
 
 const INSERT_PATH_SEPARATOR: char = '\u{1f}';
@@ -226,6 +229,7 @@ pub struct EventCallback {
 }
 
 pub const OVERLAY_ACTION_PREFIX: &str = "astral.action.overlay.";
+pub const INSERTED_SLIDER_PREFIX: &str = "astral.slide.";
 
 pub struct MessageAction {
     pub identifier: u64,
@@ -600,11 +604,11 @@ pub(crate) fn report(plugin: *mut Plugin, stage: &str, message: &str) {
 }
 
 fn trace_enter(identifier: &str) {
-    unsafe { crate::plugins::trace::astral_trace_enter(identifier.as_ptr().cast(), identifier.len()) };
+    unsafe { crate::lua::plugins::trace::astral_trace_enter(identifier.as_ptr().cast(), identifier.len()) };
 }
 
 fn trace_leave() {
-    crate::plugins::trace::astral_trace_leave();
+    crate::lua::plugins::trace::astral_trace_leave();
 }
 
 pub(crate) fn call(plugin: *mut Plugin, arguments: c_int, results: c_int, stage: &str) -> bool {
@@ -642,7 +646,7 @@ pub fn trace_running() {
         .map(|plugin| unsafe { (*plugin).identifier().as_bytes().to_vec() })
         .collect();
     let joined = running.join(&0u8);
-    unsafe { crate::plugins::trace::astral_trace_set_running(joined.as_ptr().cast(), joined.len()) };
+    unsafe { crate::lua::plugins::trace::astral_trace_set_running(joined.as_ptr().cast(), joined.len()) };
 }
 
 fn release_all(state: *mut LuaState, references: impl IntoIterator<Item = c_int>) {
@@ -938,7 +942,9 @@ fn reinstall_stale(plugin: *mut Plugin, message: &str) {
     developer_log(&format!(
         "{identifier} was compiled for another Lua runtime; reinstalling it: {message}"
     ));
-    crate::support::executor::spawn(move || crate::settings::pages::reinstall_plugin(&identifier));
+    if let Some(runtime) = crate::lua::runtime::runtime() {
+        crate::support::executor::spawn(move || runtime.reinstall_plugin(&identifier));
+    }
 }
 
 fn run_prelude(plugin: *mut Plugin) -> bool {
@@ -1052,11 +1058,11 @@ fn load_internal(added: &mut Vec<*mut Plugin>) {
     let Some(root) = host()
         .directories
         .first()
-        .and_then(|plugins| crate::plugins::internal::root_beside(plugins))
+        .and_then(|plugins| crate::lua::plugins::internal::root_beside(plugins))
     else {
         return;
     };
-    let directories = crate::plugins::internal::extract(&root);
+    let directories = crate::lua::plugins::internal::extract(&root);
     for read in read_all(&directories).into_iter().flatten() {
         let mut plugin = plugin_from(read);
         if find(plugin.identifier()).is_some() {
@@ -1662,8 +1668,10 @@ pub fn emit_event(name: &str) {
     else {
         return;
     };
-    if event == Event::AddonsChange {
-        crate::support::executor::spawn(crate::app::cloud::local_changed);
+    if event == Event::AddonsChange
+        && let Some(runtime) = crate::lua::runtime::runtime()
+    {
+        crate::support::executor::spawn(move || runtime.addons_changed());
     }
     let _held = lock();
     for plugin in plugins() {

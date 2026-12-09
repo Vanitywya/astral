@@ -1,7 +1,6 @@
 pub mod changelog;
 pub mod cloud;
 pub mod debug;
-pub mod debug_alt;
 mod dev;
 mod discord;
 pub mod exchange;
@@ -11,7 +10,6 @@ pub mod guest_event;
 pub mod guest_source;
 pub mod hook_cache;
 pub mod host;
-pub mod inspector;
 pub mod launch;
 pub mod links;
 pub mod network;
@@ -25,7 +23,7 @@ pub mod pressable;
 pub mod recovery;
 pub mod reply_jump;
 mod reports;
-pub mod sheet_text;
+pub mod runtime;
 pub mod star_prompt;
 pub mod state;
 mod theme;
@@ -50,6 +48,8 @@ use crate::wire::pages::AstralRowSpec;
 
 pub use self::host::{Bridge, set_bridge};
 pub use self::platform::picked_media_fetched;
+pub use crate::lua::host::events::{last_press, remember_press};
+pub use crate::lua::host::{debug_alt, inspector, sheet_text};
 
 const IDENTIFIER_CAPACITY: usize = 128;
 const COMPOSER_EVENT_LIMIT: usize = 65_536;
@@ -196,6 +196,7 @@ fn launch_environment(launch: &Launch) -> Value {
 }
 
 pub fn prepare(launch: Launch) -> &'static App {
+    runtime::install();
     if let Some(current) = app() {
         return current;
     }
@@ -384,18 +385,6 @@ fn identifier_of(node: i32) -> Option<String> {
     }
     let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
     Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
-}
-
-static LAST_PRESS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-pub fn last_press() -> Option<String> {
-    LAST_PRESS.lock().ok()?.clone()
-}
-
-pub fn remember_press(identifier: &str) {
-    if let Ok(mut last) = LAST_PRESS.lock() {
-        *last = Some(identifier.to_owned());
-    }
 }
 
 pub fn press(node: i32) -> Option<pressable::Pressable> {
