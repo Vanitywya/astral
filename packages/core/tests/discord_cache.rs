@@ -35,6 +35,7 @@ fn build_store() {
         sqlite::OPEN_READWRITE | sqlite::OPEN_CREATE,
     )
     .unwrap();
+
     for table in [
         "guilds",
         "members",
@@ -48,6 +49,7 @@ fn build_store() {
             "CREATE TABLE {table} (k TEXT PRIMARY KEY, v BLOB)"
         )));
     }
+
     insert(
         &database,
         "guilds",

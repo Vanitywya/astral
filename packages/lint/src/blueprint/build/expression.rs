@@ -7,6 +7,7 @@ use crate::syntax::tree::{Expression, FieldKind, Part};
 impl Builder {
     pub(super) fn expression(&mut self, expression: &Expression, key: &str) -> u32 {
         let key = key.to_owned();
+
         match expression {
             Expression::Call {
                 callee,
@@ -41,8 +42,10 @@ impl Builder {
                 let id = self.add("table", key.clone(), Map::new());
                 let mut keys = Vec::new();
                 let mut layout = Vec::new();
+
                 for (index, field) in fields.iter().enumerate() {
                     let number = index + 1;
+
                     match &field.kind {
                         FieldKind::Positional { value } => {
                             keys.push("#".to_owned());
@@ -61,6 +64,7 @@ impl Builder {
                             self.input(value, id, &format!("f{number}"), &key);
                         }
                     }
+
                     layout.push(json!({
                         "comments": field.comments,
                         "trailing": field.trailing,
@@ -68,11 +72,14 @@ impl Builder {
                         "blank_after_comments": field.blank_after_comments,
                     }));
                 }
+
                 self.set(id, "keys", json!(keys.join(", ")));
                 self.meta(id, "fields", json!(layout));
+
                 if *multiline {
                     self.meta(id, "multiline", json!(true));
                 }
+
                 id
             }
             Expression::Binary {
@@ -108,6 +115,7 @@ impl Builder {
                 let id = self.add("interpolated", key.clone(), Map::new());
                 let mut template = String::new();
                 let mut hole = 0;
+
                 for part in parts {
                     match part {
                         Part::Text { text } => template.push_str(text),
@@ -118,6 +126,7 @@ impl Builder {
                         }
                     }
                 }
+
                 self.set(id, "template", json!(template));
                 self.meta(id, "quote", json!(quote));
                 id

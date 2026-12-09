@@ -50,21 +50,27 @@ pub fn inlineable(expression: &Expression) -> bool {
 
 fn statement_meta(statement: &Statement) -> Map<String, Value> {
     let mut meta = Map::new();
+
     if !statement.comments.is_empty() {
         meta.insert("comments".into(), json!(statement.comments));
     }
+
     if !statement.inner_comments.is_empty() {
         meta.insert("inner_comments".into(), json!(statement.inner_comments));
     }
+
     if let Some(trailing) = &statement.trailing {
         meta.insert("trailing".into(), json!(trailing));
     }
+
     if statement.blank_before {
         meta.insert("blank_before".into(), json!(true));
     }
+
     if statement.blank_after_comments {
         meta.insert("blank_after_comments".into(), json!(true));
     }
+
     meta
 }
 
@@ -76,6 +82,7 @@ fn note(statement: &Statement) -> Option<String> {
         .map(|comment| comment.text.trim_start_matches('-').trim().to_owned())
         .collect::<Vec<_>>()
         .join("\n");
+
     (!text.is_empty()).then_some(text)
 }
 
@@ -102,6 +109,7 @@ impl Builder {
             origin: None,
             moved: false,
         });
+
         id
     }
 
@@ -119,9 +127,11 @@ impl Builder {
 
     fn meta(&mut self, id: u32, name: &str, value: Value) {
         let node = self.node_mut(id);
+
         if !node.meta.is_object() {
             node.meta = Value::Object(Map::new());
         }
+
         if let Value::Object(map) = &mut node.meta {
             map.insert(name.to_owned(), value);
         }
@@ -149,21 +159,25 @@ impl Builder {
         if block.comments_after.is_empty() {
             return;
         }
+
         let node = self.node_mut(owner);
         let mut after = node
             .meta
             .get("after")
             .cloned()
             .unwrap_or_else(|| Value::Object(Map::new()));
+
         if let Value::Object(map) = &mut after {
             map.insert(pin.to_owned(), json!(block.comments_after));
         }
+
         self.meta(owner, "after", after);
     }
 
     fn block(&mut self, block: &Block, owner: u32, pin: &str, key: &str) {
         self.after(owner, pin, block);
         let mut previous = (owner, pin.to_owned());
+
         for (index, statement) in block.statements.iter().enumerate() {
             let id = self.statement(statement, &format!("{key}.{index}"));
             self.link(previous.0, &previous.1, id, "exec");
@@ -182,15 +196,18 @@ impl Builder {
             self.set(consumer, pin, json!(print_expression(expression)));
             return;
         }
+
         let id = self.expression(expression, &format!("{key}>{pin}"));
         self.link(id, "value", consumer, pin);
     }
 
     fn function_values(&mut self, id: u32, function: &Function, key: &str) {
         self.set(id, "params", json!(print_parameters(function)));
+
         if let Some(returns) = &function.returns {
             self.meta(id, "returns", json!(returns));
         }
+
         self.block(&function.body, id, "body", &format!("{key}:body"));
     }
 
@@ -205,21 +222,27 @@ impl Builder {
     ) -> u32 {
         let mut values = Map::new();
         values.insert("count".into(), json!(arguments.len()));
+
         if let Some(name) = name {
             values.insert("name".into(), json!(name));
         }
+
         let id = self.add(kind, key.clone(), values);
+
         if let Some(style) = style {
             self.meta(id, "style", json!(style));
         }
+
         let target_pin = if name.is_some() { "object" } else { "callee" };
         self.input(target, id, target_pin, &key);
         self.inputs(arguments, id, "a", &key);
+
         id
     }
 
     fn statement(&mut self, statement: &Statement, key: &str) -> u32 {
         let key = key.to_owned();
+
         let id = match &statement.kind {
             StatementKind::Local { bindings, values } => {
                 let id = self.add("local", key.clone(), Map::new());
@@ -284,6 +307,7 @@ impl Builder {
                 } else {
                     "repeat"
                 };
+
                 let id = self.add(kind, key.clone(), Map::new());
                 self.input(condition, id, "condition", &key);
                 self.block(body, id, "body", &format!("{key}:body"));
@@ -296,6 +320,7 @@ impl Builder {
                 let id = self.add("if", key.clone(), Map::new());
                 self.set(id, "count", json!(branches.len()));
                 self.set(id, "otherwise", json!(otherwise.is_some()));
+
                 for (index, branch) in branches.iter().enumerate() {
                     let number = index + 1;
                     self.input(&branch.condition, id, &format!("c{number}"), &key);
@@ -306,9 +331,11 @@ impl Builder {
                         &format!("{key}:then{number}"),
                     );
                 }
+
                 if let Some(otherwise) = otherwise {
                     self.block(otherwise, id, "else", &format!("{key}:else"));
                 }
+
                 id
             }
             StatementKind::NumericFor {
@@ -322,9 +349,11 @@ impl Builder {
                 self.set(id, "variable", json!(variable));
                 self.input(start, id, "start", &key);
                 self.input(finish, id, "finish", &key);
+
                 if let Some(step) = step {
                     self.input(step, id, "step", &key);
                 }
+
                 self.block(body, id, "body", &format!("{key}:body"));
                 id
             }
@@ -368,9 +397,11 @@ impl Builder {
                 let id = self.add("class", key.clone(), Map::new());
                 self.set(id, "name", json!(name));
                 self.set(id, "local", json!(local));
+
                 if let Some(parent) = parent {
                     self.input(parent, id, "parent", &key);
                 }
+
                 self.block(body, id, "body", &format!("{key}:body"));
                 id
             }
@@ -388,20 +419,25 @@ impl Builder {
                 } else {
                     "label"
                 };
+
                 let id = self.add(kind, key.clone(), Map::new());
                 self.set(id, "label", json!(label));
                 id
             }
         };
+
         for (name, value) in statement_meta(statement) {
             self.meta(id, &name, value);
         }
+
         if let Some(note) = note(statement) {
             self.meta(id, "note", json!(note));
         }
+
         let node = self.node_mut(id);
         node.span = statement.span;
         node.origin = Some(origin(statement));
+
         id
     }
 }

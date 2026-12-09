@@ -7,10 +7,12 @@ use super::graph::{Graph, Node, count, flag, text};
 use super::origin::origin;
 use super::spec::table_keys;
 use crate::syntax::lexer::is_keyword;
+
 use crate::syntax::tree::{
     Block, Branch, Comment, Expression, Field, FieldKind, Function, FunctionName, Part, Statement,
     StatementKind,
 };
+
 use crate::syntax::{parse, parse_expression};
 
 const MAX_DEPTH: usize = 200;
@@ -48,6 +50,7 @@ fn parameters(text: &str, returns: Option<String>) -> Result<Function, String> {
 fn function_name(text: &str) -> Result<FunctionName, String> {
     let block = parse(&format!("fn {text}() end"))
         .map_err(|error| format!("Failed to read function name '{text}': {error}"))?;
+
     match block
         .statements
         .into_iter()
@@ -69,6 +72,7 @@ fn plain_name(text: &str, what: &str) -> Result<String, String> {
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || character == '_')
         && !is_keyword(name);
+
     if valid {
         Ok(name.to_owned())
     } else {
@@ -98,6 +102,7 @@ impl<'a> Lowering<'a> {
             .iter()
             .find(|node| node.kind == "chunk")
             .ok_or("Failed to find the main.lua node")?;
+
         self.chain(root, "body", 0)
     }
 
@@ -108,19 +113,23 @@ impl<'a> Lowering<'a> {
                 owner.id
             ));
         }
+
         let mut statements = Vec::new();
         let mut seen = BTreeSet::new();
         let mut current = self.graph.target_of(owner.id, pin);
+
         while let Some(id) = current {
             if !seen.insert(id) {
                 return Err(format!(
                     "Failed to lower node {id}: its chain loops back on itself"
                 ));
             }
+
             let node = self.node(id)?;
             statements.push(self.statement(node, depth + 1)?);
             current = self.graph.target_of(id, "next");
         }
+
         Ok(Block {
             statements,
             comments_after: read::<Vec<Comment>>(
@@ -134,10 +143,13 @@ impl<'a> Lowering<'a> {
             let from = self.node(source.node)?;
             return self.expression(from, depth + 1).map(Some);
         }
+
         let inline = text(&node.values, pin);
+
         if inline.trim().is_empty() {
             return Ok(None);
         }
+
         parse_expression(&inline)
             .map(Some)
             .map_err(|error| format!("Failed to read {}: {error}", named(node, pin)))
@@ -167,12 +179,14 @@ impl<'a> Lowering<'a> {
             .map(str::to_owned);
         let mut function = parameters(&text(&node.values, "params"), returns)?;
         function.body = self.chain(node, "body", depth)?;
+
         Ok(function)
     }
 
     fn call(&self, node: &Node, depth: usize) -> Result<Expression, String> {
         let arguments = self.numbered(node, "a", count(&node.values, "count"), depth)?;
         let style: Option<String> = meta(node, "style");
+
         if node.kind.starts_with("method") {
             return Ok(Expression::Method {
                 object: Box::new(self.required(node, "object", depth)?),
@@ -181,6 +195,7 @@ impl<'a> Lowering<'a> {
                 style,
             });
         }
+
         Ok(Expression::Call {
             callee: Box::new(self.required(node, "callee", depth)?),
             arguments,
@@ -190,10 +205,12 @@ impl<'a> Lowering<'a> {
 
     fn statement(&self, node: &Node, depth: usize) -> Result<Statement, String> {
         let values = &node.values;
+
         let kind = match node.kind.as_str() {
             "local" => {
                 let declared = parse(&format!("local {}", text(values, "names")))
                     .map_err(|error| format!("Failed to read {}: {error}", named(node, "names")))?;
+
                 let bindings = match declared
                     .statements
                     .into_iter()
@@ -203,6 +220,7 @@ impl<'a> Lowering<'a> {
                     Some(StatementKind::Local { bindings, .. }) => bindings,
                     _ => return Err(format!("Failed to read {}", named(node, "names"))),
                 };
+
                 StatementKind::Local {
                     bindings,
                     values: self.numbered(node, "v", count(values, "count"), depth)?,
@@ -240,11 +258,13 @@ impl<'a> Lowering<'a> {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
+
                 let otherwise = if flag(values, "otherwise") {
                     Some(self.chain(node, "else", depth)?)
                 } else {
                     None
                 };
+
                 StatementKind::If {
                     branches,
                     otherwise,
@@ -294,6 +314,7 @@ impl<'a> Lowering<'a> {
             },
             other => {
                 let expression = self.expression(node, depth)?;
+
                 if matches!(
                     expression,
                     Expression::Call { .. } | Expression::Method { .. }
@@ -307,6 +328,7 @@ impl<'a> Lowering<'a> {
                 }
             }
         };
+
         let mut statement = Statement {
             kind,
             comments: meta(node, "comments"),
@@ -316,18 +338,22 @@ impl<'a> Lowering<'a> {
             blank_after_comments: meta(node, "blank_after_comments"),
             span: None,
         };
+
         if node.span.is_some() && node.origin.as_deref() == Some(origin(&statement).as_str()) {
             statement.span = node.span;
         }
+
         Ok(statement)
     }
 
     fn table(&self, node: &Node, depth: usize) -> Result<Expression, String> {
         let layout: Vec<Value> = meta(node, "fields");
         let mut fields = Vec::new();
+
         for (index, key) in table_keys(&text(&node.values, "keys")).iter().enumerate() {
             let number = index + 1;
             let value = self.required(node, &format!("f{number}"), depth)?;
+
             let kind = match key.as_str() {
                 "#" => FieldKind::Positional { value },
                 "[]" => FieldKind::Keyed {
@@ -345,6 +371,7 @@ impl<'a> Lowering<'a> {
                     value,
                 },
             };
+
             let extra = |name: &str| layout.get(index).and_then(|field| field.get(name));
             fields.push(Field {
                 kind,
@@ -354,6 +381,7 @@ impl<'a> Lowering<'a> {
                 blank_after_comments: read(extra("blank_after_comments")),
             });
         }
+
         Ok(Expression::Table {
             fields,
             multiline: meta(node, "multiline"),
@@ -367,8 +395,10 @@ impl<'a> Lowering<'a> {
                 node.id
             ));
         }
+
         let values = &node.values;
         let boxed = |pin: &str| self.required(node, pin, depth).map(Box::new);
+
         Ok(match node.kind.as_str() {
             "call" | "call_value" | "method" | "method_value" => self.call(node, depth)?,
             "closure" => Expression::Function {
@@ -376,11 +406,13 @@ impl<'a> Lowering<'a> {
             },
             "lambda" => {
                 let text = text(values, "params");
+
                 let parameters = if text.trim().is_empty() {
                     Vec::new()
                 } else {
                     text.split(',').map(|name| name.trim().to_owned()).collect()
                 };
+
                 Expression::Lambda {
                     parameters,
                     body: boxed("result")?,
@@ -407,19 +439,23 @@ impl<'a> Lowering<'a> {
             "interpolated" => {
                 let template = text(values, "template");
                 let mut parts = Vec::new();
+
                 for (index, piece) in template.split("{}").enumerate() {
                     if index > 0 {
                         parts.push(Part::Value {
                             value: self.required(node, &format!("p{index}"), depth)?,
                         });
                     }
+
                     if !piece.is_empty() {
                         parts.push(Part::Text {
                             text: piece.to_owned(),
                         });
                     }
                 }
+
                 let quote: Option<String> = meta(node, "quote");
+
                 Expression::Interpolated {
                     quote: quote.unwrap_or_else(|| "\"".to_owned()),
                     parts,

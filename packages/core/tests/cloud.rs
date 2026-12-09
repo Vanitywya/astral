@@ -1,9 +1,11 @@
 use astral_core::app::cloud::account::{authorize_path, code_from};
 use astral_core::app::cloud::api::read_response;
 use astral_core::app::cloud::device::{core_settings, is_local_key};
+
 use astral_core::app::cloud::merge::{
     Action, Bucket, Document, Install, Strategy, merge, plan, reconcile_base,
 };
+
 use serde_json::{Value, json};
 
 fn plugin(id: &str, enabled: bool) -> Install {
@@ -30,9 +32,11 @@ fn doc(plugins: Vec<Install>, theme: Option<&str>, settings: &Value) -> Document
         .expect("plugins")
         .installs = plugins;
     document.addons.get_mut("themes").expect("themes").applied = theme.map(str::to_owned);
+
     for (name, values) in settings.as_object().cloned().unwrap_or_default() {
         document.settings.insert(name, bucket(&values));
     }
+
     document
 }
 
@@ -277,6 +281,7 @@ fn pull_makes_this_device_match_the_cloud() {
     let (base, local, remote) = plan_sides();
     let planned = plan(Strategy::Pull, &base, &local, &remote);
     assert_eq!(planned.document, remote);
+
     for expected in [
         Action::Delete {
             kind: "plugins".into(),
@@ -299,6 +304,7 @@ fn pull_makes_this_device_match_the_cloud() {
     ] {
         assert!(planned.actions.contains(&expected), "missing {expected:?}");
     }
+
     assert!(
         plan(
             Strategy::Pull,

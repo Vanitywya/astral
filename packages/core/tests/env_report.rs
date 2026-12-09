@@ -2,6 +2,7 @@ use astral_core::diagnostics::env_report::{
     AndroidFacts, AppleFacts, HttpsCheck, android_install_line, android_markers, apple_markers,
     crash_summary, https_verdict, is_beta_build,
 };
+
 use serde_json::json;
 
 #[test]
@@ -55,15 +56,18 @@ fn reports_https_and_install_and_crashes() {
         issuers: vec!["WR1".into(), "GTS Root R1".into()],
         failure: String::new(),
     };
+
     assert_eq!(
         https_verdict(&public),
         json!({"intercepted": false, "issuer": "GTS Root R1"})
     );
+
     let proxy = HttpsCheck {
         completed: true,
         issuers: vec!["Charles Proxy".into()],
         failure: String::new(),
     };
+
     assert_eq!(
         https_verdict(&proxy),
         json!({"intercepted": true, "issuer": "Charles Proxy"})

@@ -102,6 +102,7 @@ fn field(name: &str, label: &str, kind: &'static str, rerender: bool) -> FieldSp
         "boolean" => json!(false),
         _ => json!(""),
     };
+
     FieldSpec {
         name: name.to_owned(),
         label: label.to_owned(),
@@ -153,16 +154,20 @@ pub fn api_callee<'a>(
     if linked {
         return None;
     }
+
     let callee = text(values, "callee");
+
     api.get(callee.trim())
         .map(|parameters| (callee.trim().to_owned(), parameters))
 }
 
 fn statement(mut spec: Spec, terminal: bool) -> Spec {
     spec.inputs.insert(0, exec("exec", ""));
+
     if !terminal {
         spec.outputs.push(exec("next", ""));
     }
+
     spec
 }
 
@@ -180,6 +185,7 @@ fn spec(title: &str, color: &'static str, role: &'static str) -> Spec {
 
 fn call_spec(kind: &str, values: &Map<String, Value>, callee_linked: bool, api: &Api) -> Spec {
     let total = count(values, "count");
+
     let mut built = if kind.starts_with("method") {
         let mut built = spec(&format!(":{}", text(values, "name")), CALL, "data");
         built.fields.push(field("name", "Method", "text", false));
@@ -196,17 +202,21 @@ fn call_spec(kind: &str, values: &Map<String, Value>, callee_linked: bool, api: 
         built.inputs.extend(numbered("a", "argument", total));
         built
     };
+
     built
         .fields
         .push(field("count", "Arguments", "number", true));
+
     built
 }
 
 fn table_pins(keys: &str) -> Vec<Pin> {
     let mut pins = Vec::new();
     let mut position = 0;
+
     for (index, key) in table_keys(keys).iter().enumerate() {
         let number = index + 1;
+
         match key.as_str() {
             "#" => {
                 position += 1;
@@ -219,6 +229,7 @@ fn table_pins(keys: &str) -> Vec<Pin> {
             name => pins.push(data(&format!("f{number}"), name)),
         }
     }
+
     pins
 }
 
@@ -226,6 +237,7 @@ pub fn table_keys(keys: &str) -> Vec<String> {
     if keys.trim().is_empty() {
         return Vec::new();
     }
+
     keys.split(',').map(|key| key.trim().to_owned()).collect()
 }
 
@@ -235,6 +247,7 @@ pub fn template_holes(template: &str) -> usize {
 
 pub fn spec_of(kind: &str, values: &Map<String, Value>, callee_linked: bool, api: &Api) -> Spec {
     let total = count(values, "count");
+
     match kind {
         "chunk" => {
             let mut built = spec("main.lua", ROOT, "root");
@@ -313,17 +326,21 @@ pub fn spec_of(kind: &str, values: &Map<String, Value>, callee_linked: bool, api
                 .fields
                 .push(field("otherwise", "Else", "boolean", true));
             built.inputs.extend(numbered("c", "condition", total));
+
             for index in 1..=total {
                 let label = if index == 1 {
                     "then".to_owned()
                 } else {
                     format!("elseif {index}")
                 };
+
                 built.outputs.push(exec(&format!("then{index}"), &label));
             }
+
             if flag(values, "otherwise") {
                 built.outputs.push(exec("else", "else"));
             }
+
             statement(built, false)
         }
         "numeric_for" => {
@@ -370,6 +387,7 @@ pub fn spec_of(kind: &str, values: &Map<String, Value>, callee_linked: bool, api
             } else {
                 "class"
             };
+
             let mut built = spec(
                 &format!("{prefix} {}", text(values, "name")),
                 FUNCTION,
@@ -387,6 +405,7 @@ pub fn spec_of(kind: &str, values: &Map<String, Value>, callee_linked: bool, api
             } else {
                 "fn"
             };
+
             let mut built = spec(
                 &format!("{prefix} {}", text(values, "name")),
                 FUNCTION,
