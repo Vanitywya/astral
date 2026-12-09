@@ -18,6 +18,7 @@ pub mod playground;
 pub mod plugin_tests;
 pub mod pluto;
 pub mod rust_magic;
+pub mod rust_padding;
 pub mod settings_schema;
 pub mod stand_in;
 pub mod test;

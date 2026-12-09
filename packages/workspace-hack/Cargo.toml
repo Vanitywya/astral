@@ -22,6 +22,8 @@ log = { version = "0.4", default-features = false, features = ["std"] }
 num-traits = { version = "0.2", features = ["i128"] }
 percent-encoding = { version = "2" }
 plist = { version = "1" }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = { version = "1" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa", "hybrid", "meta", "nfa", "perf", "std", "unicode"] }
 regex-syntax = { version = "0.8" }
 resvg = { version = "0.45", default-features = false, features = ["raster-images", "text"] }
@@ -30,6 +32,7 @@ serde_core = { version = "1", default-features = false, features = ["alloc", "re
 sha2 = { version = "0.10" }
 simd-adler32 = { version = "0.3" }
 smallvec = { version = "1", default-features = false, features = ["const_generics"] }
+syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "full", "visit"] }
 thiserror = { version = "2" }
 ttf-parser = { version = "0.25", features = ["gvar-alloc", "no-std-float"] }
 typenum = { version = "1", default-features = false, features = ["const-generics"] }
@@ -39,7 +42,7 @@ zeroize = { version = "1", features = ["derive"] }
 zlib-rs = { version = "0.6", default-features = false, features = ["std"] }
 
 [build-dependencies]
-proc-macro2 = { version = "1" }
+proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = { version = "1" }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "full", "visit"] }

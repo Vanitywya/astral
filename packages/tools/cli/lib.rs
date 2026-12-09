@@ -16,7 +16,7 @@ pub mod worker;
 pub use astral_checks::{
     addon_manifests, api_diff, api_floor, bench_lua, changes, check, jni_bindings, lint,
     lua_casing, lua_enums, lua_icons, lua_keywords, lua_permissions, objc_boxing, playground,
-    plugin_tests, pluto, rust_magic, settings_schema, stand_in, test, workflows,
+    plugin_tests, pluto, rust_magic, rust_padding, settings_schema, stand_in, test, workflows,
 };
 pub use astral_devices::{
     adb, android, android_compat, android_module, avd, dev, dev_tui, device, ios_package, ios_sdk,
