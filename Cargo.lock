@@ -171,20 +171,16 @@ dependencies = [
  "astral-graphics",
  "astral-lua",
  "astral-network",
+ "astral-runtime",
  "astral-support",
  "astral-wire",
  "divan",
- "ed25519-dalek",
  "image",
  "libc",
  "resvg",
- "semver",
- "serde",
  "serde_json",
  "toml",
- "ttf-parser",
  "workspace-hack",
- "zip",
 ]
 
 [[package]]
@@ -385,6 +381,28 @@ dependencies = [
  "ttf-parser",
  "ureq 2.12.1",
  "workspace-hack",
+]
+
+[[package]]
+name = "astral-runtime"
+version = "0.11.0"
+dependencies = [
+ "astral-diagnostics",
+ "astral-discord",
+ "astral-graphics",
+ "astral-lua",
+ "astral-network",
+ "astral-support",
+ "astral-wire",
+ "ed25519-dalek",
+ "libc",
+ "semver",
+ "serde",
+ "serde_json",
+ "toml",
+ "ttf-parser",
+ "workspace-hack",
+ "zip",
 ]
 
 [[package]]
