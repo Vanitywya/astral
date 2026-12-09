@@ -146,15 +146,14 @@ dependencies = [
 name = "astral-core"
 version = "0.11.0"
 dependencies = [
+ "astral-support",
+ "astral-types",
  "divan",
  "ed25519-dalek",
  "flate2",
  "image",
  "libc",
- "libsqlite3-sys",
- "memchr",
  "plist",
- "postcard",
  "regex-lite",
  "resvg",
  "semver",
@@ -211,6 +210,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "astral-support"
+version = "0.11.0"
+dependencies = [
+ "libc",
+ "libsqlite3-sys",
+ "memchr",
+ "postcard",
+ "serde",
+ "serde_json",
+ "toml",
+ "workspace-hack",
+ "zip",
+]
+
+[[package]]
 name = "astral-tools"
 version = "0.11.0"
 dependencies = [
@@ -236,6 +250,14 @@ dependencies = [
  "ureq 2.12.1",
  "workspace-hack",
  "zip",
+]
+
+[[package]]
+name = "astral-types"
+version = "0.11.0"
+dependencies = [
+ "memchr",
+ "workspace-hack",
 ]
 
 [[package]]

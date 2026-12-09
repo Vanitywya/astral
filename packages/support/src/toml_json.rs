@@ -1,6 +1,6 @@
 use core::ffi::c_char;
 
-use crate::support::bridge::{AstralRustString, bytes};
+use crate::bridge::{AstralRustString, bytes};
 
 fn json(value: toml::Value) -> serde_json::Value {
     match value {
@@ -11,6 +11,20 @@ fn json(value: toml::Value) -> serde_json::Value {
         toml::Value::Datetime(_) => serde_json::Value::Null,
         toml::Value::Array(entries) => serde_json::Value::Array(entries.into_iter().map(json).collect()),
         toml::Value::Table(table) => serde_json::Value::Object(table.into_iter().map(|(key, value)| (key, json(value))).collect()),
+    }
+}
+
+pub fn without_nulls(value: &serde_json::Value) -> Option<serde_json::Value> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::Array(items) => Some(serde_json::Value::Array(items.iter().filter_map(without_nulls).collect())),
+        serde_json::Value::Object(members) => Some(serde_json::Value::Object(
+            members
+                .iter()
+                .filter_map(|(key, member)| without_nulls(member).map(|kept| (key.clone(), kept)))
+                .collect(),
+        )),
+        other => Some(other.clone()),
     }
 }
 

@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
 	"packages/core",
+	"packages/support",
+	"packages/types",
 	"packages/tools",
 	"packages/ios",
 	"packages/ios/groups",
