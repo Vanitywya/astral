@@ -7,18 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
-use crate::api::{self as lua, LuaState, NOREF};
+use crate::api::{self as lua, NOREF};
 
-use crate::host::api::{
-    Outcome, check_bytes, check_integer, check_text, check_type, has_permission, message_argument,
-    opt_text, require_permission,
-};
+use crate::host::api::Outcome;
 
 use crate::host::{
     self as host, NoticeTone, Platform, Plugin, SettingsButton, SettingsNotice, Switch, TextSetting,
 };
-
-use crate::json::to_json;
 
 pub fn snowflake_text(value: &str) -> bool {
     !value.is_empty() && value.len() <= 20 && value.bytes().all(|byte| byte.is_ascii_digit())
@@ -27,8 +22,10 @@ pub fn snowflake_text(value: &str) -> bool {
 const DISCORD_BODY_LIMIT: usize = 1 << 20;
 const MESSAGE_ACTION_LABEL_LIMIT: usize = 63;
 
-fn me(state: *mut LuaState) -> &'static mut Plugin {
-    unsafe { &mut *host::plugin_of(state) }
+/// The running plugin, detached from the handle's borrow so host bodies can keep using `lua`.
+/// Every host function runs on a plugin state, so the pointer is live for the whole call.
+fn me(lua: &Lua) -> &'static mut Plugin {
+    unsafe { &mut *host::plugin_of(lua.as_ptr()) }
 }
 
 fn clip(text: &str, limit: usize) -> String {
@@ -45,75 +42,57 @@ fn clip(text: &str, limit: usize) -> String {
     text[..end].to_owned()
 }
 
-unsafe fn field_string(state: *mut LuaState, index: c_int, name: &str) -> String {
-    unsafe {
-        lua::get_field(state, index, name);
+fn field_string(lua: &mut Lua, index: c_int, name: &str) -> String {
+    lua.get_field(index, name);
 
-        let value = if lua::lua_isstring(state, -1) != 0 {
-            String::from_utf8_lossy(lua::to_bytes(state, -1).unwrap_or_default()).into_owned()
-        } else {
-            String::new()
-        };
-
-        lua::pop(state, 1);
-        value
-    }
-}
-
-unsafe fn field_number(state: *mut LuaState, index: c_int, name: &str, fallback: f64) -> f64 {
-    unsafe {
-        lua::get_field(state, index, name);
-
-        let value = if lua::lua_isnumber(state, -1) != 0 {
-            lua::to_number(state, -1)
-        } else {
-            fallback
-        };
-
-        lua::pop(state, 1);
-        value
-    }
-}
-
-unsafe fn push_number(state: *mut LuaState, value: f64) {
-    if value == value.floor() && value.abs() < 9.0e15 {
-        unsafe { lua::lua_pushinteger(state, value as i64) };
+    let value = if lua.is_string(-1) {
+        lua.text(-1).unwrap_or_default()
     } else {
-        unsafe { lua::lua_pushnumber(state, value) };
+        String::new()
+    };
+
+    lua.pop(1);
+
+    value
+}
+
+fn field_number(lua: &mut Lua, index: c_int, name: &str, fallback: f64) -> f64 {
+    lua.get_field(index, name);
+
+    let value = if lua.is_number(-1) {
+        lua.to_number(-1)
+    } else {
+        fallback
+    };
+
+    lua.pop(1);
+
+    value
+}
+
+fn push_number(lua: &mut Lua, value: f64) {
+    if value == value.floor() && value.abs() < 9.0e15 {
+        lua.push_integer(value as i64);
+    } else {
+        lua.push_number(value);
     }
 }
 
-unsafe fn reference_at(state: *mut LuaState, index: c_int) -> c_int {
-    unsafe {
-        lua::lua_pushvalue(state, index);
-        lua::reference(state)
-    }
-}
-
-unsafe fn push_flag(state: *mut LuaState, flag: bool) -> Outcome {
-    unsafe { lua::lua_pushboolean(state, c_int::from(flag)) };
+fn push_flag(lua: &mut Lua, flag: bool) -> Outcome {
+    lua.push_bool(flag);
 
     Ok(1)
 }
 
 pub fn log(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let top = unsafe { lua::lua_gettop(state) };
+    let top = lua.top();
     let mut parts = Vec::new();
 
     for index in 1..=top {
-        let mut length = 0;
-        let text = unsafe { lua::luaL_tolstring(state, index, &mut length) };
-        parts.push(
-            String::from_utf8_lossy(unsafe {
-                core::slice::from_raw_parts(text.cast::<u8>(), length)
-            })
-            .into_owned(),
-        );
-        unsafe { lua::pop(state, 1) };
+        parts.push(lua.display(index));
     }
 
-    let line = format!("{}: {}", me(state).identifier(), parts.join(" "));
+    let line = format!("{}: {}", me(lua).identifier(), parts.join(" "));
     crate::support::log::log(crate::support::log::INFO, "plugin", &line);
     host::developer_log(&line);
 
@@ -121,37 +100,25 @@ pub fn log(lua: &mut Lua) -> Outcome {
 }
 
 pub fn translate(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let key = unsafe { check_text(state, 1) }?;
+    let key = lua.check_text(1)?;
     let mut values = Vec::new();
 
-    if unsafe { lua::is_table(state, 2) } {
-        unsafe { lua::lua_pushnil(state) };
+    if lua.is_table(2) {
+        lua.push_nil();
 
-        while unsafe { lua::lua_next(state, 2) } != 0 {
-            if unsafe { lua::lua_type(state, -2) } == lua::TSTRING {
-                let name = String::from_utf8_lossy(
-                    unsafe { lua::to_bytes(state, -2) }.unwrap_or_default(),
-                )
-                .into_owned();
-                let mut length = 0;
-                let text = unsafe { lua::luaL_tolstring(state, -1, &mut length) };
-                values.push((
-                    name,
-                    String::from_utf8_lossy(unsafe {
-                        core::slice::from_raw_parts(text.cast::<u8>(), length)
-                    })
-                    .into_owned(),
-                ));
-                unsafe { lua::pop(state, 1) };
+        while lua.next(2) {
+            if lua.kind(-2) == lua::TSTRING {
+                let name = lua.text(-2).unwrap_or_default();
+                let text = lua.display(-1);
+                values.push((name, text));
             }
 
-            unsafe { lua::pop(state, 1) };
+            lua.pop(1);
         }
     }
 
-    let text = me(state).translate(&key, &values);
-    unsafe { lua::push_str(state, &text) };
+    let text = me(lua).translate(&key, &values);
+    lua.push_str(&text);
 
     Ok(1)
 }
@@ -160,10 +127,10 @@ const MAX_TIMERS: usize = 64;
 const MAX_TIMER_DELAY: i64 = 24 * 60 * 60 * 1000;
 const MIN_TIMER_INTERVAL: i64 = 16;
 
-unsafe fn add_timer(state: *mut LuaState, repeating: bool) -> Outcome {
-    let plugin = me(state);
-    let delay = unsafe { check_integer(state, 1) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+fn add_timer(lua: &mut Lua, repeating: bool) -> Outcome {
+    let plugin = me(lua);
+    let delay = lua.check_integer(1)?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     if !(0..=MAX_TIMER_DELAY).contains(&delay) {
         return Err("astral.time: delay is 0 to 86400000 milliseconds".into());
@@ -173,7 +140,7 @@ unsafe fn add_timer(state: *mut LuaState, repeating: bool) -> Outcome {
         return Err("astral.time: at most 64 timers per plugin".into());
     }
 
-    let reference = unsafe { reference_at(state, 2) };
+    let reference = lua.reference_at(2);
     let identifier = host::NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
 
     let interval = if repeating {
@@ -190,27 +157,24 @@ unsafe fn add_timer(state: *mut LuaState, repeating: bool) -> Outcome {
         },
     );
     crate::host::timers::schedule(identifier, if repeating { interval } else { delay });
-    unsafe { lua::lua_pushinteger(state, identifier as i64) };
+    lua.push_integer(identifier as i64);
 
     Ok(1)
 }
 
 pub fn time_after(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { add_timer(state, false) }
+    add_timer(lua, false)
 }
 
 pub fn time_every(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { add_timer(state, true) }
+    add_timer(lua, true)
 }
 
 pub fn time_cancel(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let identifier = unsafe { check_integer(state, 1) }? as u64;
+    let identifier = lua.check_integer(1)? as u64;
 
-    if let Some(timer) = me(state).timers.remove(&identifier) {
-        unsafe { lua::release(state, timer.reference) };
+    if let Some(timer) = me(lua).timers.remove(&identifier) {
+        lua.release(timer.reference);
     }
 
     Ok(0)
@@ -219,39 +183,36 @@ pub fn time_cancel(lua: &mut Lua) -> Outcome {
 const MAX_CHOICES: i64 = 64;
 const MAX_SEARCHABLE_CHOICES: i64 = 256;
 
-unsafe fn field_flag(state: *mut LuaState, index: c_int, field: &str) -> bool {
-    if !unsafe { lua::is_table(state, index) } {
+fn field_flag(lua: &mut Lua, index: c_int, field: &str) -> bool {
+    if !lua.is_table(index) {
         return false;
     }
 
-    unsafe { lua::get_field(state, index, field) };
-    let flag = unsafe { lua::lua_toboolean(state, -1) } != 0;
-    unsafe { lua::pop(state, 1) };
+    lua.get_field(index, field);
+    let flag = lua.to_bool(-1);
+    lua.pop(1);
 
     flag
 }
 
-unsafe fn option_strings(state: *mut LuaState, index: c_int) -> (String, String, String) {
-    if !unsafe { lua::is_table(state, index) } {
+fn option_strings(lua: &mut Lua, index: c_int) -> (String, String, String) {
+    if !lua.is_table(index) {
         return Default::default();
     }
 
-    unsafe {
-        (
-            field_string(state, index, "subtitle"),
-            field_string(state, index, "section"),
-            field_string(state, index, "icon"),
-        )
-    }
+    (
+        field_string(lua, index, "subtitle"),
+        field_string(lua, index, "section"),
+        field_string(lua, index, "icon"),
+    )
 }
 
 pub fn settings_switch(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let key = unsafe { check_text(state, 1) }?;
-    let title = unsafe { check_text(state, 2) }?;
-    let fallback = unsafe { lua::lua_toboolean(state, 3) } != 0;
-    let (subtitle, section, icon) = unsafe { option_strings(state, 4) };
+    let plugin = me(lua);
+    let key = lua.check_text(1)?;
+    let title = lua.check_text(2)?;
+    let fallback = lua.to_bool(3);
+    let (subtitle, section, icon) = option_strings(lua, 4);
 
     if key.is_empty() || key.len() > 48 || plugin.switches.len() >= 32 {
         return Err("astral.settings.switch: invalid key".into());
@@ -276,20 +237,19 @@ pub fn settings_switch(lua: &mut Lua) -> Outcome {
 
     let value = host::stored_bool(&host::setting_key(plugin, &key), fallback);
 
-    unsafe { push_flag(state, value) }
+    push_flag(lua, value)
 }
 
 pub fn ui_composer_button(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let key = unsafe { check_text(state, 1) }?;
+    let plugin = me(lua);
+    let key = lua.check_text(1)?;
 
     if key.is_empty() || key.len() > 48 {
         return Err("astral.ui.composer_button: invalid key".into());
     }
 
-    let label = clip(&unsafe { check_text(state, 2) }?, 64);
-    let icon = clip(&unsafe { check_text(state, 3) }?, 64);
+    let label = clip(&lua.check_text(2)?, 64);
+    let icon = clip(&lua.check_text(3)?, 64);
     let registered = plugin.composer_buttons.len();
 
     match plugin
@@ -313,20 +273,18 @@ pub fn ui_composer_button(lua: &mut Lua) -> Outcome {
 }
 
 pub fn ui_composer_in_pill(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let key = unsafe { check_text(state, 1) }?;
+    let plugin = me(lua);
+    let key = lua.check_text(1)?;
     let pill = host::composer_in_pill(plugin.identifier(), &key);
 
-    unsafe { push_flag(state, pill) }
+    push_flag(lua, pill)
 }
 
 pub fn settings_button(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let key = unsafe { check_text(state, 1) }?;
-    let title = unsafe { check_text(state, 2) }?;
-    unsafe { check_type(state, 3, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    let key = lua.check_text(1)?;
+    let title = lua.check_text(2)?;
+    lua.check_type(3, lua::TFUNCTION)?;
 
     if key.is_empty() || key.len() > 48 {
         return Err("astral.settings.button: invalid key".into());
@@ -338,7 +296,7 @@ pub fn settings_button(lua: &mut Lua) -> Outcome {
         .position(|entry| entry.key == key)
     {
         Some(position) => {
-            unsafe { lua::release(state, plugin.settings_buttons[position].reference) };
+            lua.release(plugin.settings_buttons[position].reference);
             position
         }
         None => {
@@ -365,38 +323,33 @@ pub fn settings_button(lua: &mut Lua) -> Outcome {
     let button = &mut plugin.settings_buttons[position];
     button.title = clip(&title, 64);
 
-    if unsafe { lua::is_table(state, 4) } {
-        unsafe {
-            button.subtitle = clip(&field_string(state, 4, "subtitle"), 120);
-            button.section = clip(&field_string(state, 4, "section"), 48);
-            button.icon = clip(&field_string(state, 4, "icon"), 64);
-            button.detail = clip(&field_string(state, 4, "detail"), 32);
-        }
+    if lua.is_table(4) {
+        button.subtitle = clip(&field_string(lua, 4, "subtitle"), 120);
+        button.section = clip(&field_string(lua, 4, "section"), 48);
+        button.icon = clip(&field_string(lua, 4, "icon"), 64);
+        button.detail = clip(&field_string(lua, 4, "detail"), 32);
     }
 
-    button.reference = unsafe { reference_at(state, 3) };
+    button.reference = lua.reference_at(3);
 
     Ok(0)
 }
 
 pub fn settings_notice(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let key = unsafe { check_text(state, 1) }?;
-    let title = unsafe { check_text(state, 2) }?;
+    let plugin = me(lua);
+    let key = lua.check_text(1)?;
+    let title = lua.check_text(2)?;
 
     if key.is_empty() || key.len() > 48 {
         return Err("astral.settings.notice: invalid key".into());
     }
 
-    let (subtitle, section, tone) = if unsafe { lua::is_table(state, 3) } {
-        unsafe {
-            (
-                field_string(state, 3, "subtitle"),
-                field_string(state, 3, "section"),
-                field_string(state, 3, "tone"),
-            )
-        }
+    let (subtitle, section, tone) = if lua.is_table(3) {
+        (
+            field_string(lua, 3, "subtitle"),
+            field_string(lua, 3, "section"),
+            field_string(lua, 3, "tone"),
+        )
     } else {
         Default::default()
     };
@@ -436,12 +389,11 @@ pub fn settings_notice(lua: &mut Lua) -> Outcome {
 }
 
 pub fn settings_choice(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let key = unsafe { check_text(state, 1) }?;
-    let title = unsafe { check_text(state, 2) }?;
-    unsafe { check_type(state, 3, lua::TTABLE) }?;
-    let fallback = unsafe { check_text(state, 4) }?;
+    let plugin = me(lua);
+    let key = lua.check_text(1)?;
+    let title = lua.check_text(2)?;
+    lua.check_type(3, lua::TTABLE)?;
+    let fallback = lua.check_text(4)?;
 
     let mut entry = Switch {
         key: key.clone(),
@@ -452,15 +404,15 @@ pub fn settings_choice(lua: &mut Lua) -> Outcome {
         ..Switch::default()
     };
 
-    if unsafe { lua::is_table(state, 5) } {
-        let (subtitle, section, icon) = unsafe { option_strings(state, 5) };
+    if lua.is_table(5) {
+        let (subtitle, section, icon) = option_strings(lua, 5);
         entry.subtitle = clip(&subtitle, 120);
         entry.section = clip(&section, 48);
         entry.icon = clip(&icon, 64);
-        entry.searchable = unsafe { field_flag(state, 5, "searchable") };
+        entry.searchable = field_flag(lua, 5, "searchable");
     }
 
-    let count = unsafe { lua::luaL_len(state, 3) };
+    let count = lua.len(3);
 
     let limit = if entry.searchable {
         MAX_SEARCHABLE_CHOICES
@@ -475,19 +427,17 @@ pub fn settings_choice(lua: &mut Lua) -> Outcome {
     }
 
     for index in 1..=count {
-        unsafe { lua::lua_rawgeti(state, 3, index) };
+        lua.raw_get_index(3, index);
 
-        if unsafe { lua::is_table(state, -1) } {
-            let option = unsafe {
-                crate::host::Option_ {
-                    value: field_string(state, -1, "value"),
-                    title: field_string(state, -1, "title"),
-                    subtitle: field_string(state, -1, "subtitle"),
-                }
+        if lua.is_table(-1) {
+            let option = crate::host::Option_ {
+                value: field_string(lua, -1, "value"),
+                title: field_string(lua, -1, "title"),
+                subtitle: field_string(lua, -1, "subtitle"),
             };
 
             if option.value.len() > 128 || option.title.len() > 96 || option.subtitle.len() > 120 {
-                unsafe { lua::pop(state, 1) };
+                lua.pop(1);
                 return Err("astral.settings.choice: option text exceeds its limit".into());
             }
 
@@ -496,7 +446,7 @@ pub fn settings_choice(lua: &mut Lua) -> Outcome {
             }
         }
 
-        unsafe { lua::pop(state, 1) };
+        lua.pop(1);
     }
 
     if key.is_empty() || key.len() > 48 || entry.options.is_empty() || plugin.switches.len() >= 32 {
@@ -518,17 +468,16 @@ pub fn settings_choice(lua: &mut Lua) -> Outcome {
     }
 
     let value = host::stored_string(&host::setting_key(plugin, &key), &fallback);
-    unsafe { lua::push_str(state, &value) };
+    lua.push_str(&value);
 
     Ok(1)
 }
 
 pub fn settings_number(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let key = unsafe { check_text(state, 1) }?;
-    let title = unsafe { check_text(state, 2) }?;
-    unsafe { check_type(state, 3, lua::TTABLE) }?;
+    let plugin = me(lua);
+    let key = lua.check_text(1)?;
+    let title = lua.check_text(2)?;
+    lua.check_type(3, lua::TTABLE)?;
 
     let mut entry = Switch {
         key: key.clone(),
@@ -537,14 +486,12 @@ pub fn settings_number(lua: &mut Lua) -> Outcome {
         ..Switch::default()
     };
 
-    unsafe {
-        entry.minimum = field_number(state, 3, "min", 0.0);
-        entry.maximum = field_number(state, 3, "max", 100.0);
-        entry.step = field_number(state, 3, "step", 1.0);
-        entry.subtitle = clip(&field_string(state, 3, "subtitle"), 120);
-        entry.section = clip(&field_string(state, 3, "section"), 48);
-        entry.icon = clip(&field_string(state, 3, "icon"), 64);
-    }
+    entry.minimum = field_number(lua, 3, "min", 0.0);
+    entry.maximum = field_number(lua, 3, "max", 100.0);
+    entry.step = field_number(lua, 3, "step", 1.0);
+    entry.subtitle = clip(&field_string(lua, 3, "subtitle"), 120);
+    entry.section = clip(&field_string(lua, 3, "section"), 48);
+    entry.icon = clip(&field_string(lua, 3, "icon"), 64);
 
     let valid = !key.is_empty()
         && key.len() <= 48
@@ -559,9 +506,8 @@ pub fn settings_number(lua: &mut Lua) -> Outcome {
         return Err("astral.settings.number: invalid number".into());
     }
 
-    entry.fallback_number = host::stepped_number(&entry, unsafe {
-        field_number(state, 3, "default", entry.minimum)
-    });
+    entry.fallback_number =
+        host::stepped_number(&entry, field_number(lua, 3, "default", entry.minimum));
     let stored = host::stepped_number(
         &entry,
         host::stored_number(&host::setting_key(plugin, &key), entry.fallback_number),
@@ -573,7 +519,7 @@ pub fn settings_number(lua: &mut Lua) -> Outcome {
         plugin.switches.push(entry);
     }
 
-    unsafe { push_number(state, stored) };
+    push_number(lua, stored);
 
     Ok(1)
 }
@@ -583,11 +529,10 @@ fn is_color_text(value: &str) -> bool {
 }
 
 pub fn settings_text(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let key = unsafe { check_text(state, 1) }?;
-    let title = unsafe { check_text(state, 2) }?;
-    let fallback = unsafe { check_text(state, 3) }?;
+    let plugin = me(lua);
+    let key = lua.check_text(1)?;
+    let title = lua.check_text(2)?;
+    let fallback = lua.check_text(3)?;
     const MAXIMUM: usize = 16384;
 
     let mut entry = TextSetting {
@@ -598,15 +543,15 @@ pub fn settings_text(lua: &mut Lua) -> Outcome {
         ..TextSetting::default()
     };
 
-    if unsafe { lua::is_table(state, 4) } {
-        let (subtitle, section, icon) = unsafe { option_strings(state, 4) };
+    if lua.is_table(4) {
+        let (subtitle, section, icon) = option_strings(lua, 4);
         entry.subtitle = clip(&subtitle, 120);
         entry.section = clip(&section, 48);
         entry.icon = clip(&icon, 64);
-        unsafe { lua::get_field(state, 4, "color") };
-        entry.color = unsafe { lua::lua_toboolean(state, -1) } != 0;
-        unsafe { lua::pop(state, 1) };
-        let requested = unsafe { field_number(state, 4, "max_length", MAXIMUM as f64) };
+        lua.get_field(4, "color");
+        entry.color = lua.to_bool(-1);
+        lua.pop(1);
+        let requested = field_number(lua, 4, "max_length", MAXIMUM as f64);
 
         if !requested.is_finite()
             || requested < 1.0
@@ -654,43 +599,37 @@ pub fn settings_text(lua: &mut Lua) -> Outcome {
         value = fallback;
     }
 
-    unsafe { lua::push_str(state, &value) };
+    lua.push_str(&value);
 
     Ok(1)
 }
 
 pub fn settings_get(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let key = unsafe { check_text(state, 1) }?;
+    let key = lua.check_text(1)?;
 
-    match host::stored(&host::setting_key(me(state), &key)) {
-        Some(Value::Bool(flag)) => unsafe { lua::lua_pushboolean(state, c_int::from(flag)) },
-        Some(Value::Number(number)) if number.is_i64() => unsafe {
-            lua::lua_pushinteger(state, number.as_i64().unwrap_or(0))
-        },
-        Some(Value::Number(number)) => unsafe {
-            lua::lua_pushnumber(state, number.as_f64().unwrap_or(0.0))
-        },
-        Some(Value::String(text)) => unsafe { lua::push_str(state, &text) },
-        _ => unsafe { lua::lua_pushvalue(state, 2) },
+    match host::stored(&host::setting_key(me(lua), &key)) {
+        Some(Value::Bool(flag)) => lua.push_bool(flag),
+        Some(Value::Number(number)) if number.is_i64() => {
+            lua.push_integer(number.as_i64().unwrap_or(0))
+        }
+        Some(Value::Number(number)) => lua.push_number(number.as_f64().unwrap_or(0.0)),
+        Some(Value::String(text)) => lua.push_str(&text),
+        _ => lua.push_value(2),
     }
 
     Ok(1)
 }
 
 pub fn settings_set(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let key = host::setting_key(me(state), &unsafe { check_text(state, 1) }?);
+    let key = host::setting_key(me(lua), &lua.check_text(1)?);
 
-    let value = match unsafe { lua::lua_type(state, 2) } {
-        lua::TBOOLEAN => json!(unsafe { lua::lua_toboolean(state, 2) } != 0),
-        lua::TNUMBER if unsafe { lua::lua_isinteger(state, 2) } != 0 => {
-            json!(unsafe { lua::to_integer(state, 2) })
+    let value = match lua.kind(2) {
+        lua::TBOOLEAN => json!(lua.to_bool(2)),
+        lua::TNUMBER if lua.is_integer(2) => {
+            json!(lua.to_integer(2))
         }
-        lua::TNUMBER => json!(unsafe { lua::to_number(state, 2) }),
-        lua::TSTRING => json!(String::from_utf8_lossy(
-            unsafe { lua::to_bytes(state, 2) }.unwrap_or_default()
-        )),
+        lua::TNUMBER => json!(lua.to_number(2)),
+        lua::TSTRING => json!(String::from_utf8_lossy(lua.bytes(2).unwrap_or_default())),
         _ => return Err("astral.settings.set: unsupported value".into()),
     };
 
@@ -700,25 +639,25 @@ pub fn settings_set(lua: &mut Lua) -> Outcome {
     Ok(0)
 }
 
-fn notify_setting(plugin: *mut Plugin, key: &str, push_value: impl FnOnce(*mut LuaState)) {
+fn notify_setting(plugin: *mut Plugin, key: &str, push_value: impl FnOnce(&mut Lua)) {
     let state = unsafe { (*plugin).state() };
 
     if state.is_null() {
         return;
     }
 
-    unsafe {
-        lua::lua_getglobal(state, c"astral".as_ptr());
-        lua::get_field(state, -1, "on_setting");
-        lua::remove(state, -2);
-    }
+    // The plugin's own state, held by the host lock for the rest of this call.
+    let mut lua = unsafe { Lua::from_raw(state) };
+    lua.get_global(c"astral");
+    lua.get_field(-1, "on_setting");
+    lua.remove(-2);
 
-    if unsafe { lua::is_function(state, -1) } {
-        unsafe { lua::push_str(state, key) };
-        push_value(state);
+    if lua.is_function(-1) {
+        lua.push_str(key);
+        push_value(&mut lua);
         host::call(plugin, 2, 0, "on_setting");
     } else {
-        unsafe { lua::pop(state, 1) };
+        lua.pop(1);
     }
 
     host::refresh_decorations();
@@ -732,7 +671,7 @@ pub fn set_choice(identifier: &str, key: &str, value: &str) {
     };
 
     host::store(&host::setting_key(unsafe { &*plugin }, key), json!(value));
-    notify_setting(plugin, key, |state| unsafe { lua::push_str(state, value) });
+    notify_setting(plugin, key, |lua| lua.push_str(value));
 }
 
 pub fn set_number(identifier: &str, key: &str, value: f64) {
@@ -760,7 +699,7 @@ pub fn set_number(identifier: &str, key: &str, value: f64) {
     }
 
     host::store(&setting, json!(stepped));
-    notify_setting(plugin, key, |state| unsafe { push_number(state, stepped) });
+    notify_setting(plugin, key, |lua| push_number(lua, stepped));
 }
 
 pub fn set_switch(identifier: &str, key: &str, on: bool) {
@@ -771,9 +710,7 @@ pub fn set_switch(identifier: &str, key: &str, on: bool) {
     };
 
     host::store(&host::setting_key(unsafe { &*plugin }, key), json!(on));
-    notify_setting(plugin, key, |state| unsafe {
-        lua::lua_pushboolean(state, c_int::from(on))
-    });
+    notify_setting(plugin, key, |lua| lua.push_bool(on));
 }
 
 pub fn press_settings_button(identifier: &str, key: &str) {
@@ -832,15 +769,12 @@ pub fn set_text(identifier: &str, key: &str, value: &str) {
     }
 
     host::store(&stored_key, json!(value));
-    notify_setting(plugin, key, |state| unsafe { lua::push_str(state, value) });
+    notify_setting(plugin, key, |lua| lua.push_str(value));
 }
 
 pub fn show_alert(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::UiDialogs) }?;
-    let (title, message) = (unsafe { check_text(state, 1) }?, unsafe {
-        check_text(state, 2)
-    }?);
+    lua.require_permission(Capability::UiDialogs)?;
+    let (title, message) = (lua.check_text(1)?, lua.check_text(2)?);
 
     if title.len() > 120 || message.len() > 2048 {
         return Err("astral.ui.alert: text exceeds its limit".into());
@@ -853,22 +787,21 @@ pub fn show_alert(lua: &mut Lua) -> Outcome {
     }
 }
 
-unsafe fn confirm_text(
-    state: *mut LuaState,
+fn confirm_text(
+    lua: &mut Lua,
     field: &str,
     limit: usize,
     fallback: &str,
 ) -> Result<String, String> {
-    unsafe { lua::get_field(state, 1, field) };
+    lua.get_field(1, field);
 
-    let value = if unsafe { lua::lua_isstring(state, -1) } != 0 {
-        String::from_utf8_lossy(unsafe { lua::to_bytes(state, -1) }.unwrap_or_default())
-            .into_owned()
+    let value = if lua.is_string(-1) {
+        lua.text(-1).unwrap_or_default()
     } else {
         fallback.to_owned()
     };
 
-    unsafe { lua::pop(state, 1) };
+    lua.pop(1);
 
     if value.len() > limit {
         return Err(format!("astral.ui.confirm: {field} exceeds {limit} bytes"));
@@ -880,11 +813,11 @@ unsafe fn confirm_text(
 fn start_request(
     table: impl FnOnce(&mut Plugin) -> &mut std::collections::BTreeMap<u64, c_int>,
     plugin: &mut Plugin,
-    state: *mut LuaState,
+    lua: &mut Lua,
     index: c_int,
 ) -> u64 {
     let request = host::next_request();
-    let reference = unsafe { reference_at(state, index) };
+    let reference = lua.reference_at(index);
     table(plugin).insert(request, reference);
 
     request
@@ -893,24 +826,24 @@ fn start_request(
 fn abandon_request(
     table: impl FnOnce(&mut Plugin) -> &mut std::collections::BTreeMap<u64, c_int>,
     plugin: &mut Plugin,
-    state: *mut LuaState,
+    lua: &mut Lua,
     request: u64,
 ) {
     if let Some(reference) = table(plugin).remove(&request) {
-        unsafe { lua::release(state, reference) };
+        lua.release(reference);
     }
 }
 
-unsafe fn confirm_details(state: *mut LuaState) -> Result<Value, String> {
-    unsafe { lua::get_field(state, 1, "details") };
+fn confirm_details(lua: &mut Lua) -> Result<Value, String> {
+    lua.get_field(1, "details");
 
-    let details = if unsafe { lua::is_table(state, -1) } {
-        unsafe { to_json(state, -1, 0) }.unwrap_or(Value::Null)
+    let details = if lua.is_table(-1) {
+        lua.to_json(-1, 0).unwrap_or(Value::Null)
     } else {
         Value::Null
     };
 
-    unsafe { lua::pop(state, 1) };
+    lua.pop(1);
     let mut rows = Vec::new();
 
     for row in details.as_array().into_iter().flatten().take(6) {
@@ -957,34 +890,31 @@ pub fn mana_asset(name: &str) -> String {
 }
 
 pub fn confirm(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::UiDialogs) }?;
-    unsafe { check_type(state, 1, lua::TTABLE) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::UiDialogs)?;
+    lua.check_type(1, lua::TTABLE)?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
-    let mut spec = unsafe {
-        json!({
-            "title": confirm_text(state, "title", 120, "")?,
-            "message": confirm_text(state, "message", 2048, "")?,
-            "image": confirm_text(state, "image", 2048, "")?,
-            "confirm": confirm_text(state, "confirm", 40, "OK")?,
-            "cancel": confirm_text(state, "cancel", 40, "Cancel")?,
-            "subtitle": confirm_text(state, "subtitle", 160, "")?,
-            "icon": confirm_text(state, "icon", 256, "")?,
-        })
-    };
+    let mut spec = json!({
+        "title": confirm_text(lua, "title", 120, "")?,
+        "message": confirm_text(lua, "message", 2048, "")?,
+        "image": confirm_text(lua, "image", 2048, "")?,
+        "confirm": confirm_text(lua, "confirm", 40, "OK")?,
+        "cancel": confirm_text(lua, "cancel", 40, "Cancel")?,
+        "subtitle": confirm_text(lua, "subtitle", 160, "")?,
+        "icon": confirm_text(lua, "icon", 256, "")?,
+    });
 
-    unsafe { lua::get_field(state, 1, "destructive") };
-    spec["destructive"] = json!(unsafe { lua::lua_toboolean(state, -1) } != 0);
-    unsafe { lua::pop(state, 1) };
+    lua.get_field(1, "destructive");
+    spec["destructive"] = json!(lua.to_bool(-1));
+    lua.pop(1);
     let icon = spec["icon"].as_str().unwrap_or_default().to_owned();
 
     if !icon.is_empty() {
         spec["icon"] = json!(mana_asset(&icon));
     }
 
-    spec["details"] = unsafe { confirm_details(state) }?;
+    spec["details"] = confirm_details(lua)?;
     let image = spec["image"].as_str().unwrap_or_default().to_owned();
 
     if spec["title"].as_str().unwrap_or_default().is_empty() {
@@ -1003,19 +933,14 @@ pub fn confirm(lua: &mut Lua) -> Outcome {
         return Err("astral.ui.confirm: dialogs are unavailable on this build".into());
     }
 
-    let request = start_request(|plugin| &mut plugin.confirm_requests, plugin, state, 2);
+    let request = start_request(|plugin| &mut plugin.confirm_requests, plugin, lua, 2);
 
     if !host::platform_flag("confirm", &json!([request, spec])) {
-        abandon_request(
-            |plugin| &mut plugin.confirm_requests,
-            me(state),
-            state,
-            request,
-        );
+        abandon_request(|plugin| &mut plugin.confirm_requests, me(lua), lua, request);
         return Err("astral.ui.confirm: could not show the dialog".into());
     }
 
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
@@ -1023,31 +948,30 @@ pub fn confirm(lua: &mut Lua) -> Outcome {
 const DATE_MODES: [&str; 3] = ["date", "time", "datetime"];
 
 pub fn pick_date(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::UiDialogs) }?;
-    unsafe { check_type(state, 1, lua::TTABLE) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::UiDialogs)?;
+    lua.check_type(1, lua::TTABLE)?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
-    let number = |field: &str| unsafe {
-        lua::get_field(state, 1, field);
-        let value = (lua::lua_isnumber(state, -1) != 0).then(|| lua::to_number(state, -1) as i64);
-        lua::pop(state, 1);
+    let number = |lua: &mut Lua, field: &str| {
+        lua.get_field(1, field);
+        let value = lua.is_number(-1).then(|| lua.to_number(-1) as i64);
+        lua.pop(1);
         value
     };
 
-    let mode = unsafe { confirm_text(state, "mode", 16, "date") }?;
+    let mode = confirm_text(lua, "mode", 16, "date")?;
 
     if !DATE_MODES.contains(&mode.as_str()) {
         return Err("astral.ui.pick_date: mode is date, time or datetime".into());
     }
 
     let spec = json!({
-        "title": unsafe { confirm_text(state, "title", 120, "") }?,
+        "title": confirm_text(lua, "title", 120, "")?,
         "mode": mode,
-        "initial": number("initial"),
-        "minimum": number("minimum"),
-        "maximum": number("maximum"),
+        "initial": number(lua, "initial"),
+        "minimum": number(lua, "minimum"),
+        "maximum": number(lua, "maximum"),
     });
 
     if plugin.date_requests.len() >= 2 {
@@ -1058,19 +982,14 @@ pub fn pick_date(lua: &mut Lua) -> Outcome {
         return Err("astral.ui.pick_date: date pickers are unavailable on this build".into());
     }
 
-    let request = start_request(|plugin| &mut plugin.date_requests, plugin, state, 2);
+    let request = start_request(|plugin| &mut plugin.date_requests, plugin, lua, 2);
 
     if !host::platform_flag("pickDate", &json!([request, spec])) {
-        abandon_request(
-            |plugin| &mut plugin.date_requests,
-            me(state),
-            state,
-            request,
-        );
+        abandon_request(|plugin| &mut plugin.date_requests, me(lua), lua, request);
         return Err("astral.ui.pick_date: could not show the picker".into());
     }
 
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
@@ -1078,11 +997,10 @@ pub fn pick_date(lua: &mut Lua) -> Outcome {
 const MAX_EDIT_URL: usize = 4096;
 
 pub fn edit_media(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::MediaSave) }?;
-    let url = unsafe { check_text(state, 1) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::MediaSave)?;
+    let url = lua.check_text(1)?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     if url.len() > MAX_EDIT_URL || !url.starts_with("https://") {
         return Err("astral.media.edit: give an https image URL".into());
@@ -1096,19 +1014,14 @@ pub fn edit_media(lua: &mut Lua) -> Outcome {
         return Err("astral.media.edit: the image editor is unavailable on this build".into());
     }
 
-    let request = start_request(|plugin| &mut plugin.edit_requests, plugin, state, 2);
+    let request = start_request(|plugin| &mut plugin.edit_requests, plugin, lua, 2);
 
     if !host::platform_flag("editMedia", &json!([request, url])) {
-        abandon_request(
-            |plugin| &mut plugin.edit_requests,
-            me(state),
-            state,
-            request,
-        );
+        abandon_request(|plugin| &mut plugin.edit_requests, me(lua), lua, request);
         return Err("astral.media.edit: could not open the editor".into());
     }
 
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
@@ -1160,20 +1073,19 @@ fn download_shared_file(request: u64, url: &str, name: &str) -> bool {
 }
 
 pub fn share_file(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::MediaOffer) }?;
-    let url = unsafe { check_text(state, 1) }?;
-    let name = unsafe { check_text(state, 2) }?;
-    unsafe { check_type(state, 3, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::MediaOffer)?;
+    let url = lua.check_text(1)?;
+    let name = lua.check_text(2)?;
+    lua.check_type(3, lua::TFUNCTION)?;
 
     if url.len() > MAX_EDIT_URL || url_host(&url).is_empty() {
         return Err("astral.ui.share_file: give an https URL".into());
     }
 
     let discord_media = DISCORD_MEDIA_HOSTS.contains(&url_host(&url));
-    let reachable = unsafe { has_permission(state, Capability::Network) }
-        || (discord_media && unsafe { has_permission(state, Capability::NetDiscord) });
+    let reachable = lua.has_permission(Capability::Network)
+        || (discord_media && lua.has_permission(Capability::NetDiscord));
 
     if !reachable {
         return Err("astral.ui.share_file: needs network, or net.discord for Discord media".into());
@@ -1183,12 +1095,12 @@ pub fn share_file(lua: &mut Lua) -> Outcome {
         return Err("astral.ui.share_file: give a file name".into());
     };
 
-    let request = start_request(|plugin| &mut plugin.file_shares, plugin, state, 3);
+    let request = start_request(|plugin| &mut plugin.file_shares, plugin, lua, 3);
     crate::support::executor::spawn(move || {
         let shared = download_shared_file(request, &url, &name);
         crate::host::complete_file_share(request, shared);
     });
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
@@ -1202,29 +1114,28 @@ fn converted_image(url: &str) -> Option<crate::render::convert::Converted> {
 }
 
 pub fn convert_image(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let url = unsafe { check_text(state, 1) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    let url = lua.check_text(1)?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     if url.len() > MAX_EDIT_URL || !url.starts_with("https://") || url_host(&url).is_empty() {
         return Err("astral.image.convert: give an https URL".into());
     }
 
     let discord_media = DISCORD_MEDIA_HOSTS.contains(&url_host(&url));
-    let reachable = unsafe { has_permission(state, Capability::Network) }
-        || (discord_media && unsafe { has_permission(state, Capability::NetDiscord) });
+    let reachable = lua.has_permission(Capability::Network)
+        || (discord_media && lua.has_permission(Capability::NetDiscord));
 
     if !reachable {
         return Err("astral.image.convert: needs network, or net.discord for Discord media".into());
     }
 
-    let request = start_request(|plugin| &mut plugin.image_conversions, plugin, state, 2);
+    let request = start_request(|plugin| &mut plugin.image_conversions, plugin, lua, 2);
     crate::support::executor::spawn(move || {
         let converted = converted_image(&url);
         crate::host::complete_image_conversion(request, converted);
     });
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
@@ -1232,11 +1143,10 @@ pub fn convert_image(lua: &mut Lua) -> Outcome {
 const MAX_PIXEL_SIDE: i64 = 256;
 
 pub fn image_pixels(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let bytes = unsafe { check_bytes(state, 1) }?.to_vec();
-    let side = unsafe { check_integer(state, 2) }?;
-    unsafe { check_type(state, 3, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    let bytes = lua.check_bytes(1)?.to_vec();
+    let side = lua.check_integer(2)?;
+    lua.check_type(3, lua::TFUNCTION)?;
 
     if !(1..=MAX_PIXEL_SIDE).contains(&side) {
         return Err(format!(
@@ -1248,20 +1158,20 @@ pub fn image_pixels(lua: &mut Lua) -> Outcome {
         return Err("astral.image.pixels: the image exceeds 25 MB".into());
     }
 
-    let request = start_request(|plugin| &mut plugin.image_conversions, plugin, state, 3);
+    let request = start_request(|plugin| &mut plugin.image_conversions, plugin, lua, 3);
     crate::support::executor::spawn(move || {
         let pixels = crate::render::convert::to_rgba(&bytes, side as u32);
         crate::host::complete_image_conversion(request, pixels);
     });
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
 
-unsafe fn sheet_spec(state: *mut LuaState, index: c_int, function: &str) -> Result<Value, String> {
-    unsafe { check_type(state, index, lua::TTABLE) }?;
+fn sheet_spec(lua: &mut Lua, index: c_int, function: &str) -> Result<Value, String> {
+    lua.check_type(index, lua::TTABLE)?;
 
-    let Some(mut spec) = (unsafe { to_json(state, index, 0) }).filter(Value::is_object) else {
+    let Some(mut spec) = (lua.to_json(index, 0)).filter(Value::is_object) else {
         return Err(format!("{function}: give a sheet table"));
     };
 
@@ -1276,11 +1186,11 @@ unsafe fn sheet_spec(state: *mut LuaState, index: c_int, function: &str) -> Resu
         WebItems::Insecure => {
             return Err(format!("{function}: a web item needs an https url or html"));
         }
-        WebItems::Valid => {
-            unsafe { require_permission(state, Capability::Network) }.map_err(|error| {
+        WebItems::Valid => lua
+            .require_permission(Capability::Network)
+            .map_err(|error| {
                 format!("{function}: web items need the network permission ({error})")
-            })?
-        }
+            })?,
     }
 
     Ok(spec)
@@ -1327,11 +1237,11 @@ fn web_items(value: &Value) -> WebItems {
     found
 }
 
-unsafe fn sheet_id(state: *mut LuaState, function: &str) -> Result<u64, String> {
-    let value = unsafe { check_integer(state, 1) }?;
+fn sheet_id(lua: &mut Lua, function: &str) -> Result<u64, String> {
+    let value = lua.check_integer(1)?;
     let sheet = if value > 0 { value as u64 } else { 0 };
 
-    if !me(state).sheets.contains_key(&sheet) {
+    if !me(lua).sheets.contains_key(&sheet) {
         return Err(format!("{function}: that sheet is not open"));
     }
 
@@ -1339,11 +1249,10 @@ unsafe fn sheet_id(state: *mut LuaState, function: &str) -> Result<u64, String> 
 }
 
 pub fn open_sheet(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::UiDialogs) }?;
-    let spec = unsafe { sheet_spec(state, 1, "astral.ui.sheet") }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::UiDialogs)?;
+    let spec = sheet_spec(lua, 1, "astral.ui.sheet")?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     if plugin.sheets.len() >= 4 {
         return Err("astral.ui.sheet: at most 4 open sheets per plugin".into());
@@ -1353,39 +1262,37 @@ pub fn open_sheet(lua: &mut Lua) -> Outcome {
         return Err("astral.ui.sheet: sheets are unavailable on this build".into());
     }
 
-    let sheet = start_request(|plugin| &mut plugin.sheets, plugin, state, 2);
+    let sheet = start_request(|plugin| &mut plugin.sheets, plugin, lua, 2);
 
     if !host::platform_flag("openSheet", &json!([sheet, spec])) {
-        abandon_request(|plugin| &mut plugin.sheets, me(state), state, sheet);
+        abandon_request(|plugin| &mut plugin.sheets, me(lua), lua, sheet);
         return Err("astral.ui.sheet: could not show the sheet".into());
     }
 
-    unsafe { lua::lua_pushinteger(state, sheet as i64) };
+    lua.push_integer(sheet as i64);
 
     Ok(1)
 }
 
 pub fn update_sheet(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let sheet = unsafe { sheet_id(state, "astral.ui.sheet_update") }?;
-    let spec = unsafe { sheet_spec(state, 2, "astral.ui.sheet_update") }?;
+    let sheet = sheet_id(lua, "astral.ui.sheet_update")?;
+    let spec = sheet_spec(lua, 2, "astral.ui.sheet_update")?;
     host::platform("updateSheet", &json!([sheet, spec]));
 
     Ok(0)
 }
 
 pub fn close_sheet(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let sheet = unsafe { sheet_id(state, "astral.ui.sheet_close") }?;
+    let sheet = sheet_id(lua, "astral.ui.sheet_close")?;
     host::platform("closeSheet", &json!([sheet]));
 
     Ok(0)
 }
 
-unsafe fn toast_spec(state: *mut LuaState, index: c_int, function: &str) -> Result<Value, String> {
-    unsafe { check_type(state, index, lua::TTABLE) }?;
+fn toast_spec(lua: &mut Lua, index: c_int, function: &str) -> Result<Value, String> {
+    lua.check_type(index, lua::TTABLE)?;
 
-    let Some(spec) = (unsafe { to_json(state, index, 0) }).filter(Value::is_object) else {
+    let Some(spec) = (lua.to_json(index, 0)).filter(Value::is_object) else {
         return Err(format!("{function}: give a toast table"));
     };
 
@@ -1396,46 +1303,43 @@ unsafe fn toast_spec(state: *mut LuaState, index: c_int, function: &str) -> Resu
     Ok(spec)
 }
 
-unsafe fn toast_id(state: *mut LuaState) -> Result<Option<u64>, String> {
-    let value = unsafe { check_integer(state, 1) }?;
+fn toast_id(lua: &mut Lua) -> Result<Option<u64>, String> {
+    let value = lua.check_integer(1)?;
     let toast = if value > 0 { value as u64 } else { 0 };
 
-    Ok(me(state).toasts.contains_key(&toast).then_some(toast))
+    Ok(me(lua).toasts.contains_key(&toast).then_some(toast))
 }
 
 pub fn show_toast(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::UiToasts) }?;
-    let spec = unsafe { toast_spec(state, 1, "astral.toasts.show") }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::UiToasts)?;
+    let spec = toast_spec(lua, 1, "astral.toasts.show")?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     if plugin.toasts.len() >= 8 {
         return Err("astral.toasts.show: at most 8 toasts per plugin".into());
     }
 
-    let toast = start_request(|plugin| &mut plugin.toasts, plugin, state, 2);
+    let toast = start_request(|plugin| &mut plugin.toasts, plugin, lua, 2);
     host::platform("showToast", &json!([toast, spec]));
-    unsafe { lua::lua_pushinteger(state, toast as i64) };
+    lua.push_integer(toast as i64);
 
     Ok(1)
 }
 
 pub fn update_toast(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let Some(toast) = (unsafe { toast_id(state) })? else {
+    let Some(toast) = (toast_id(lua))? else {
         return Ok(0);
     };
 
-    let spec = unsafe { toast_spec(state, 2, "astral.toasts.update") }?;
+    let spec = toast_spec(lua, 2, "astral.toasts.update")?;
     host::platform("showToast", &json!([toast, spec]));
 
     Ok(0)
 }
 
 pub fn close_toast(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let Some(toast) = (unsafe { toast_id(state) })? else {
+    let Some(toast) = (toast_id(lua))? else {
         return Ok(0);
     };
 
@@ -1445,14 +1349,13 @@ pub fn close_toast(lua: &mut Lua) -> Outcome {
 }
 
 pub fn web_inject(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
     use crate::host::web_scripts::{
         MAX_HOSTS, MAX_SCRIPT_BYTES, MAX_SCRIPTS, WebScript, valid_host,
     };
 
-    unsafe { require_permission(state, Capability::WebInject) }?;
-    unsafe { check_type(state, 1, lua::TTABLE) }?;
-    let options = unsafe { to_json(state, 1, 0) }.unwrap_or(Value::Null);
+    lua.require_permission(Capability::WebInject)?;
+    lua.check_type(1, lua::TTABLE)?;
+    let options = lua.to_json(1, 0).unwrap_or(Value::Null);
     let hosts: Vec<String> = options
         .get("hosts")
         .and_then(Value::as_array)
@@ -1483,7 +1386,7 @@ pub fn web_inject(lua: &mut Lua) -> Outcome {
         ));
     }
 
-    let plugin = me(state);
+    let plugin = me(lua);
 
     if plugin.web_scripts.len() >= MAX_SCRIPTS {
         return Err(format!(
@@ -1500,9 +1403,8 @@ pub fn web_inject(lua: &mut Lua) -> Outcome {
 }
 
 pub fn press_node(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::UiPress) }?;
-    let raw = unsafe { check_bytes(state, 1) }?;
+    lua.require_permission(Capability::UiPress)?;
+    let raw = lua.check_bytes(1)?;
 
     if raw.is_empty() || raw.len() > 128 {
         return Err("astral.ui.press: identifiers are 1 to 128 characters".into());
@@ -1519,24 +1421,22 @@ pub fn press_node(lua: &mut Lua) -> Outcome {
         return Err("astral.ui.press: identifier has control characters".into());
     }
 
-    let after = unsafe { press_offset(state) }?;
+    let after = press_offset(lua)?;
 
-    unsafe {
-        push_flag(
-            state,
-            host::platform_flag("pressNode", &json!([wanted, prefix, after])),
-        )
-    }
+    push_flag(
+        lua,
+        host::platform_flag("pressNode", &json!([wanted, prefix, after])),
+    )
 }
 
 const MAX_PRESS_OFFSET: f64 = 32.0;
 
-unsafe fn press_offset(state: *mut LuaState) -> Result<f64, String> {
-    if unsafe { lua::lua_type(state, 2) } != lua::TTABLE {
+fn press_offset(lua: &mut Lua) -> Result<f64, String> {
+    if lua.kind(2) != lua::TTABLE {
         return Ok(0.0);
     }
 
-    let after = unsafe { field_number(state, 2, "after", 0.0) };
+    let after = field_number(lua, 2, "after", 0.0);
 
     if after.fract() != 0.0 || !(0.0..=MAX_PRESS_OFFSET).contains(&after) {
         return Err("astral.ui.press: after is a whole number from 0 to 32".into());
@@ -1546,51 +1446,45 @@ unsafe fn press_offset(state: *mut LuaState) -> Result<f64, String> {
 }
 
 pub fn view_node(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::UiPatch) }?;
-    let id = unsafe { check_integer(state, 1) }?;
+    lua.require_permission(Capability::UiPatch)?;
+    let id = lua.check_integer(1)?;
     let found = i32::try_from(id)
         .ok()
         .and_then(crate::wire::view_tree::node);
 
     match found {
-        Some(node) => unsafe { crate::json::push_json(state, &node, 0) },
-        None => unsafe { lua::lua_pushnil(state) },
+        Some(node) => lua.push_json(&node, 0),
+        None => lua.push_nil(),
     }
 
     Ok(1)
 }
 
 pub fn last_press(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
     match super::events::last_press() {
-        Some(identifier) => unsafe { lua::push_str(state, &identifier) },
-        None => unsafe { lua::lua_pushnil(state) },
+        Some(identifier) => lua.push_str(&identifier),
+        None => lua.push_nil(),
     }
 
     Ok(1)
 }
 
 pub fn media_under(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::UiInsert) }?;
-    let identifier = unsafe { check_text(state, 1) }?;
+    lua.require_permission(Capability::UiInsert)?;
+    let identifier = lua.check_text(1)?;
     let found = crate::wire::media::media_under(&identifier);
-    unsafe { lua::lua_createtable(state, found.len() as c_int, 0) };
+    lua.create_table(found.len() as c_int, 0);
 
     for (index, uri) in found.iter().enumerate() {
-        unsafe {
-            lua::push_str(state, uri);
-            lua::lua_rawseti(state, -2, index as i64 + 1);
-        }
+        lua.push_str(uri);
+        lua.raw_set_index(-2, index as i64 + 1);
     }
 
     Ok(1)
 }
 
 pub fn last_message(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::DiscordMessages) }?;
+    lua.require_permission(Capability::DiscordMessages)?;
 
     let (channel, message) = {
         let host = host::host();
@@ -1598,27 +1492,24 @@ pub fn last_message(lua: &mut Lua) -> Outcome {
     };
 
     if channel == 0 || message == 0 {
-        unsafe { lua::lua_pushnil(state) };
+        lua.push_nil();
         return Ok(1);
     }
 
-    unsafe {
-        lua::lua_createtable(state, 0, 2);
-        lua::push_str(state, &channel.to_string());
-        lua::set_field(state, -2, "channel_id");
-        lua::push_str(state, &message.to_string());
-        lua::set_field(state, -2, "message_id");
-    }
+    lua.create_table(0, 2);
+    lua.push_str(&channel.to_string());
+    lua.set_field(-2, "channel_id");
+    lua.push_str(&message.to_string());
+    lua.set_field(-2, "message_id");
 
     Ok(1)
 }
 
 pub fn register_image_rewrite(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::UiImages) }?;
-    let prefix = unsafe { check_text(state, 1) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::UiImages)?;
+    let prefix = lua.check_text(1)?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     if !prefix.starts_with("http") {
         return Err("astral.ui.image_rewrite: the prefix must start with http".into());
@@ -1628,23 +1519,22 @@ pub fn register_image_rewrite(lua: &mut Lua) -> Outcome {
         return Err("astral.ui.image_rewrite: at most 16 rewriters per plugin".into());
     }
 
-    let reference = unsafe { reference_at(state, 2) };
+    let reference = lua.reference_at(2);
     plugin.image_rewriters.push((prefix, reference));
 
     Ok(0)
 }
 
 pub fn register_text_transform(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::UiText) }?;
-    unsafe { check_type(state, 1, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::UiText)?;
+    lua.check_type(1, lua::TFUNCTION)?;
 
     if plugin.text_transforms.len() >= 8 {
         return Err("astral.ui.text_transform: at most 8 transforms per plugin".into());
     }
 
-    let reference = unsafe { reference_at(state, 1) };
+    let reference = lua.reference_at(1);
     plugin.text_transforms.push(reference);
     host::refresh_decorations();
 
@@ -1663,38 +1553,31 @@ fn command_name(name: &str) -> bool {
         })
 }
 
-unsafe fn string_field_or(
-    state: *mut LuaState,
-    index: c_int,
-    name: &str,
-    fallback: &str,
-) -> String {
-    unsafe { lua::get_field(state, index, name) };
+fn string_field_or(lua: &mut Lua, index: c_int, name: &str, fallback: &str) -> String {
+    lua.get_field(index, name);
 
-    let value = if unsafe { lua::lua_isstring(state, -1) } != 0 {
-        String::from_utf8_lossy(unsafe { lua::to_bytes(state, -1) }.unwrap_or_default())
-            .into_owned()
+    let value = if lua.is_string(-1) {
+        lua.text(-1).unwrap_or_default()
     } else {
         fallback.to_owned()
     };
 
-    unsafe { lua::pop(state, 1) };
+    lua.pop(1);
 
     value
 }
 
 pub fn register_command(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::Commands) }?;
-    unsafe { check_type(state, 1, lua::TTABLE) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::Commands)?;
+    lua.check_type(1, lua::TTABLE)?;
 
     if plugin.commands.len() >= 16 {
         return Err("astral.commands.register: at most 16 commands per plugin".into());
     }
 
-    let name = unsafe { string_field_or(state, 1, "name", "") };
-    let description = unsafe { string_field_or(state, 1, "description", "") };
+    let name = string_field_or(lua, 1, "name", "");
+    let description = string_field_or(lua, 1, "description", "");
 
     if !command_name(&name) {
         return Err(
@@ -1707,26 +1590,25 @@ pub fn register_command(lua: &mut Lua) -> Outcome {
     }
 
     let mut options = Vec::new();
-    unsafe { lua::get_field(state, 1, "options") };
+    lua.get_field(1, "options");
 
-    if unsafe { lua::is_table(state, -1) } {
-        let count = unsafe { lua::luaL_len(state, -1) };
+    if lua.is_table(-1) {
+        let count = lua.len(-1);
 
         if count > 25 {
             return Err("astral.commands.register: at most 25 options".into());
         }
 
         for index in 1..=count {
-            unsafe { lua::lua_rawgeti(state, -1, index) };
-            let option_name = unsafe { string_field_or(state, -1, "name", "") };
+            lua.raw_get_index(-1, index);
+            let option_name = string_field_or(lua, -1, "name", "");
 
-            let option_description =
-                unsafe { string_field_or(state, -1, "description", &option_name) };
+            let option_description = string_field_or(lua, -1, "description", &option_name);
 
-            let kind = option_type(&unsafe { string_field_or(state, -1, "type", "string") });
-            unsafe { lua::get_field(state, -1, "required") };
-            let required = unsafe { lua::lua_toboolean(state, -1) } != 0;
-            unsafe { lua::pop(state, 2) };
+            let kind = option_type(&string_field_or(lua, -1, "type", "string"));
+            lua.get_field(-1, "required");
+            let required = lua.to_bool(-1);
+            lua.pop(2);
 
             if !command_name(&option_name) || kind == 0 {
                 return Err(format!(
@@ -1738,14 +1620,14 @@ pub fn register_command(lua: &mut Lua) -> Outcome {
         }
     }
 
-    unsafe { lua::pop(state, 1) };
-    unsafe { lua::get_field(state, 1, "execute") };
+    lua.pop(1);
+    lua.get_field(1, "execute");
 
-    if !unsafe { lua::is_function(state, -1) } {
+    if !lua.is_function(-1) {
         return Err("astral.commands.register: execute must be a function".into());
     }
 
-    let reference = unsafe { lua::reference(state) };
+    let reference = lua.reference();
 
     let command = crate::host::Command {
         name,
@@ -1760,7 +1642,7 @@ pub fn register_command(lua: &mut Lua) -> Outcome {
         .find(|existing| existing.name == command.name)
     {
         Some(existing) => {
-            unsafe { lua::release(state, existing.reference) };
+            lua.release(existing.reference);
             *existing = command;
         }
         None => plugin.commands.push(command),
@@ -1770,10 +1652,9 @@ pub fn register_command(lua: &mut Lua) -> Outcome {
 }
 
 pub fn unregister_command(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::Commands) }?;
-    let name = unsafe { check_text(state, 1) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::Commands)?;
+    let name = lua.check_text(1)?;
 
     if let Some(index) = plugin
         .commands
@@ -1781,7 +1662,7 @@ pub fn unregister_command(lua: &mut Lua) -> Outcome {
         .position(|command| command.name == name)
     {
         let command = plugin.commands.remove(index);
-        unsafe { lua::release(state, command.reference) };
+        lua.release(command.reference);
     }
 
     Ok(0)
@@ -1793,14 +1674,14 @@ thread_local! {
     static COMMAND_DEPTH: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
 }
 
-unsafe fn command_arguments(state: *mut LuaState) -> Result<Value, String> {
-    if unsafe { lua::lua_type(state, 2) } <= lua::TNIL {
+fn command_arguments(lua: &mut Lua) -> Result<Value, String> {
+    if lua.kind(2) <= lua::TNIL {
         return Ok(json!([]));
     }
 
-    unsafe { check_type(state, 2, lua::TTABLE) }?;
+    lua.check_type(2, lua::TTABLE)?;
 
-    let Some(Value::Object(arguments)) = (unsafe { to_json(state, 2, 0) }) else {
+    let Some(Value::Object(arguments)) = lua.to_json(2, 0) else {
         return Ok(json!([]));
     };
 
@@ -1812,21 +1693,19 @@ unsafe fn command_arguments(state: *mut LuaState) -> Result<Value, String> {
     ))
 }
 
-unsafe fn command_context(
-    state: *mut LuaState,
-) -> Result<crate::host::http::CommandContext, String> {
+fn command_context(lua: &mut Lua) -> Result<crate::host::http::CommandContext, String> {
     let mut context = crate::host::http::CommandContext {
         channel_id: crate::wire::ids::current_channel().to_string(),
         guild_id: None,
     };
 
-    if unsafe { lua::lua_type(state, 3) } <= lua::TNIL {
+    if lua.kind(3) <= lua::TNIL {
         return Ok(context);
     }
 
-    unsafe { check_type(state, 3, lua::TTABLE) }?;
-    let channel = unsafe { string_field_or(state, 3, "channel_id", &context.channel_id) };
-    let guild = unsafe { string_field_or(state, 3, "guild_id", "") };
+    lua.check_type(3, lua::TTABLE)?;
+    let channel = string_field_or(lua, 3, "channel_id", &context.channel_id);
+    let guild = string_field_or(lua, 3, "guild_id", "");
 
     if !snowflake_text(&channel) || !(guild.is_empty() || snowflake_text(&guild)) {
         return Err("astral.commands.execute: channel_id and guild_id must be snowflakes".into());
@@ -1839,12 +1718,11 @@ unsafe fn command_context(
 }
 
 pub fn execute_command(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin: *mut Plugin = me(state);
-    unsafe { require_permission(state, Capability::Commands) }?;
-    let name = unsafe { check_text(state, 1) }?;
-    let options = unsafe { command_arguments(state) }?;
-    let context = unsafe { command_context(state) }?;
+    let plugin: *mut Plugin = me(lua);
+    lua.require_permission(Capability::Commands)?;
+    let name = lua.check_text(1)?;
+    let options = command_arguments(lua)?;
+    let context = command_context(lua)?;
     let depth = COMMAND_DEPTH.get();
 
     if depth >= MAX_COMMAND_DEPTH {
@@ -1856,25 +1734,23 @@ pub fn execute_command(lua: &mut Lua) -> Outcome {
     COMMAND_DEPTH.set(depth);
 
     match reply? {
-        Some(reply) => unsafe { crate::json::push_json(state, &reply, 0) },
-        None => unsafe { lua::lua_pushnil(state) },
+        Some(reply) => lua.push_json(&reply, 0),
+        None => lua.push_nil(),
     }
 
     Ok(1)
 }
 
 pub fn list_commands(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::Commands) }?;
-    unsafe { crate::json::push_json(state, &crate::host::http::command_list(), 0) };
+    lua.require_permission(Capability::Commands)?;
+    lua.push_json(&crate::host::http::command_list(), 0);
 
     Ok(1)
 }
 
 pub fn render_image(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let spec = if unsafe { lua::is_table(state, 1) } {
-        unsafe { to_json(state, 1, 0) }.filter(Value::is_object)
+    let spec = if lua.is_table(1) {
+        lua.to_json(1, 0).filter(Value::is_object)
     } else {
         None
     };
@@ -1917,18 +1793,17 @@ pub fn render_image(lua: &mut Lua) -> Outcome {
         return Ok(0);
     };
 
-    unsafe { lua::push_bytes(state, &bytes) };
+    lua.push_bytes(&bytes);
 
     Ok(1)
 }
 
 pub fn pick_file(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::FilesRead) }?;
-    unsafe { check_type(state, 1, lua::TTABLE) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
-    let count = unsafe { lua::lua_rawlen(state, 1) };
+    let plugin = me(lua);
+    lua.require_permission(Capability::FilesRead)?;
+    lua.check_type(1, lua::TTABLE)?;
+    lua.check_type(2, lua::TFUNCTION)?;
+    let count = lua.raw_len(1);
 
     if count == 0 || count > 16 {
         return Err("astral.files.pick: provide between 1 and 16 file extensions".into());
@@ -1937,9 +1812,9 @@ pub fn pick_file(lua: &mut Lua) -> Outcome {
     let mut extensions: Vec<String> = Vec::new();
 
     for index in 1..=count {
-        unsafe { lua::lua_rawgeti(state, 1, index as i64) };
-        let extension = unsafe { check_text(state, -1) };
-        unsafe { lua::pop(state, 1) };
+        lua.raw_get_index(1, index as i64);
+        let extension = lua.check_text(-1);
+        lua.pop(1);
         let mut extension = extension?;
 
         if extension.starts_with('.') {
@@ -1966,53 +1841,50 @@ pub fn pick_file(lua: &mut Lua) -> Outcome {
         return Err("astral.files.pick: file selection is unavailable on this build".into());
     }
 
-    let request = start_request(|plugin| &mut plugin.file_picks, plugin, state, 2);
+    let request = start_request(|plugin| &mut plugin.file_picks, plugin, lua, 2);
 
     if !host::platform_flag("pickFile", &json!([request, extensions])) {
-        abandon_request(|plugin| &mut plugin.file_picks, me(state), state, request);
+        abandon_request(|plugin| &mut plugin.file_picks, me(lua), lua, request);
         return Err("astral.files.pick: could not open the file picker".into());
     }
 
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
 
-unsafe fn cancel_request(
-    state: *mut LuaState,
+fn cancel_request(
+    lua: &mut Lua,
     permission: Capability,
     table: impl FnOnce(&mut Plugin) -> &mut std::collections::BTreeMap<u64, c_int>,
     method: &str,
 ) -> Outcome {
-    unsafe { require_permission(state, permission) }?;
-    let value = unsafe { check_integer(state, 1) }?;
+    lua.require_permission(permission)?;
+    let value = lua.check_integer(1)?;
 
     if value <= 0 {
-        return unsafe { push_flag(state, false) };
+        return push_flag(lua, false);
     }
 
     let request = value as u64;
 
-    let Some(reference) = table(me(state)).remove(&request) else {
-        return unsafe { push_flag(state, false) };
+    let Some(reference) = table(me(lua)).remove(&request) else {
+        return push_flag(lua, false);
     };
 
-    unsafe { lua::release(state, reference) };
+    lua.release(reference);
     host::platform(method, &json!([request]));
 
-    unsafe { push_flag(state, true) }
+    push_flag(lua, true)
 }
 
 pub fn cancel_file_pick(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        cancel_request(
-            state,
-            Capability::FilesRead,
-            |plugin| &mut plugin.file_picks,
-            "cancelFilePick",
-        )
-    }
+    cancel_request(
+        lua,
+        Capability::FilesRead,
+        |plugin| &mut plugin.file_picks,
+        "cancelFilePick",
+    )
 }
 
 fn valid_utf8(value: &[u8]) -> bool {
@@ -2087,12 +1959,11 @@ fn redirect_uri(url: &str) -> String {
 }
 
 pub fn web_auth(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::UiWebAuth) }?;
-    let url = unsafe { check_text(state, 1) }?;
-    let callback = unsafe { check_text(state, 2) }?;
-    unsafe { check_type(state, 3, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::UiWebAuth)?;
+    let url = lua.check_text(1)?;
+    let callback = lua.check_text(2)?;
+    lua.check_type(3, lua::TFUNCTION)?;
 
     if !valid_authorization_url(&url, 4096) || !valid_authorization_url(&callback, 1024) {
         return Err("astral.ui.web_auth: URLs must be valid HTTPS URLs without credentials".into());
@@ -2120,33 +1991,30 @@ pub fn web_auth(lua: &mut Lua) -> Outcome {
         );
     }
 
-    let request = start_request(|plugin| &mut plugin.web_auth_requests, plugin, state, 3);
+    let request = start_request(|plugin| &mut plugin.web_auth_requests, plugin, lua, 3);
 
     if !host::platform_flag("webAuth", &json!([request, url, callback])) {
         abandon_request(
             |plugin| &mut plugin.web_auth_requests,
-            me(state),
-            state,
+            me(lua),
+            lua,
             request,
         );
         return Err("astral.ui.web_auth: could not open the authorization window".into());
     }
 
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
 
 pub fn cancel_web_auth(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        cancel_request(
-            state,
-            Capability::UiWebAuth,
-            |plugin| &mut plugin.web_auth_requests,
-            "cancelWebAuth",
-        )
-    }
+    cancel_request(
+        lua,
+        Capability::UiWebAuth,
+        |plugin| &mut plugin.web_auth_requests,
+        "cancelWebAuth",
+    )
 }
 
 const fn event_permission(event: Event) -> Capability {
@@ -2176,16 +2044,15 @@ const fn event_permission(event: Event) -> Capability {
 }
 
 pub fn subscribe_event(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let name = unsafe { check_text(state, 1) }?;
+    let plugin = me(lua);
+    let name = lua.check_text(1)?;
 
     let Some(event) = Event::parse(&name) else {
         return Err(format!("astral.events.on: unsupported event '{name}'"));
     };
 
-    unsafe { require_permission(state, event_permission(event)) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    lua.require_permission(event_permission(event))?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     if plugin.event_callbacks.len() >= 32 {
         return Err("astral.events.on: at most 32 subscriptions per plugin".into());
@@ -2193,16 +2060,17 @@ pub fn subscribe_event(lua: &mut Lua) -> Outcome {
 
     let mut types = BTreeSet::new();
 
-    if matches!(event, Event::Gateway | Event::GatewaySend) && unsafe { lua::is_table(state, 3) } {
-        let count = unsafe { lua::luaL_len(state, 3) };
+    if matches!(event, Event::Gateway | Event::GatewaySend) && lua.is_table(3) {
+        let count = lua.len(3);
 
         if count > 64 {
             return Err("astral.events.on: at most 64 gateway event types".into());
         }
 
         for index in 1..=count {
-            unsafe { lua::lua_rawgeti(state, 3, index) };
-            let kind = unsafe { lua::to_bytes(state, -1) }
+            lua.raw_get_index(3, index);
+            let kind = lua
+                .bytes(-1)
                 .filter(|kind| !kind.is_empty() && kind.len() <= 64)
                 .map(|kind| String::from_utf8_lossy(kind).into_owned());
 
@@ -2211,12 +2079,12 @@ pub fn subscribe_event(lua: &mut Lua) -> Outcome {
             };
 
             types.insert(kind);
-            unsafe { lua::pop(state, 1) };
+            lua.pop(1);
         }
     }
 
     let subscription = host::next_request();
-    let reference = unsafe { reference_at(state, 2) };
+    let reference = lua.reference_at(2);
     plugin.event_callbacks.insert(
         subscription,
         crate::host::EventCallback {
@@ -2225,59 +2093,55 @@ pub fn subscribe_event(lua: &mut Lua) -> Outcome {
             types,
         },
     );
-    unsafe { lua::lua_pushinteger(state, subscription as i64) };
+    lua.push_integer(subscription as i64);
 
     Ok(1)
 }
 
 pub fn unsubscribe_event(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let value = unsafe { check_integer(state, 1) }?;
+    let value = lua.check_integer(1)?;
 
     if value <= 0 {
-        return unsafe { push_flag(state, false) };
+        return push_flag(lua, false);
     }
 
     let subscription = value as u64;
 
-    let Some(event) = me(state)
+    let Some(event) = me(lua)
         .event_callbacks
         .get(&subscription)
         .map(|callback| callback.event)
     else {
-        return unsafe { push_flag(state, false) };
+        return push_flag(lua, false);
     };
 
-    unsafe { require_permission(state, event_permission(event)) }?;
+    lua.require_permission(event_permission(event))?;
 
-    if let Some(callback) = me(state).event_callbacks.remove(&subscription) {
-        unsafe { lua::release(state, callback.reference) };
+    if let Some(callback) = me(lua).event_callbacks.remove(&subscription) {
+        lua.release(callback.reference);
     }
 
-    unsafe { push_flag(state, true) }
+    push_flag(lua, true)
 }
 
 pub fn resend_gateway_presence(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::GatewaySend) }?;
+    lua.require_permission(Capability::GatewaySend)?;
 
-    unsafe { push_flag(state, crate::host::outgoing::resend_presence()) }
+    push_flag(lua, crate::host::outgoing::resend_presence())
 }
 
 pub fn send_gateway_frame(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::GatewaySend) }?;
-    let op = unsafe { check_integer(state, 1) }?;
-    let data = unsafe { to_json(state, 2, 0) }.unwrap_or(Value::Null);
+    lua.require_permission(Capability::GatewaySend)?;
+    let op = lua.check_integer(1)?;
+    let data = lua.to_json(2, 0).unwrap_or(Value::Null);
     let sent = crate::host::outgoing::send(op, &data)?;
 
-    unsafe { push_flag(state, sent) }
+    push_flag(lua, sent)
 }
 
 pub fn dispatch_gateway_event(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::MessagesLocal) }?;
-    let kind = unsafe { check_text(state, 1) }?;
+    lua.require_permission(Capability::MessagesLocal)?;
+    let kind = lua.check_text(1)?;
 
     if kind.is_empty() || kind.len() > 64 {
         return Err("astral.gateway.dispatch: event types are 1 to 64 characters".into());
@@ -2292,7 +2156,7 @@ pub fn dispatch_gateway_event(lua: &mut Lua) -> Outcome {
         ));
     }
 
-    let Some(data) = (unsafe { to_json(state, 2, 0) }) else {
+    let Some(data) = lua.to_json(2, 0) else {
         return Err("astral.gateway.dispatch: data must be JSON-compatible".into());
     };
 
@@ -2302,12 +2166,10 @@ pub fn dispatch_gateway_event(lua: &mut Lua) -> Outcome {
         return Err("astral.gateway.dispatch: event exceeds 1 MB".into());
     }
 
-    unsafe {
-        push_flag(
-            state,
-            host::platform_flag("dispatchGateway", &json!([message])),
-        )
-    }
+    push_flag(
+        lua,
+        host::platform_flag("dispatchGateway", &json!([message])),
+    )
 }
 
 static LOCAL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -2346,9 +2208,8 @@ pub fn send_local_message_json(channel: &str, message: &Value) -> Option<String>
 }
 
 pub fn send_local_message(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::MessagesLocal) }?;
-    let channel = unsafe { check_text(state, 1) }?;
+    lua.require_permission(Capability::MessagesLocal)?;
+    let channel = lua.check_text(1)?;
 
     if !snowflake_text(&channel) {
         return Err(format!(
@@ -2356,11 +2217,11 @@ pub fn send_local_message(lua: &mut Lua) -> Outcome {
         ));
     }
 
-    let message = if unsafe { lua::lua_isstring(state, 2) } != 0 {
-        json!({"content": String::from_utf8_lossy(unsafe { lua::to_bytes(state, 2) }.unwrap_or_default())})
+    let message = if lua.is_string(2) {
+        json!({"content": String::from_utf8_lossy(lua.bytes(2).unwrap_or_default())})
     } else {
-        let table = if unsafe { lua::is_table(state, 2) } {
-            unsafe { to_json(state, 2, 0) }.filter(Value::is_object)
+        let table = if lua.is_table(2) {
+            lua.to_json(2, 0).filter(Value::is_object)
         } else {
             None
         };
@@ -2375,15 +2236,15 @@ pub fn send_local_message(lua: &mut Lua) -> Outcome {
         return Ok(0);
     };
 
-    unsafe { lua::push_str(state, &id) };
+    lua.push_str(&id);
 
     Ok(1)
 }
 
-unsafe fn local_target(state: *mut LuaState, function: &str) -> Result<(String, String), String> {
-    unsafe { require_permission(state, Capability::MessagesLocal) }?;
-    let channel = unsafe { check_text(state, 1) }?;
-    let message = unsafe { check_text(state, 2) }?;
+fn local_target(lua: &mut Lua, function: &str) -> Result<(String, String), String> {
+    lua.require_permission(Capability::MessagesLocal)?;
+    let channel = lua.check_text(1)?;
+    let message = lua.check_text(2)?;
 
     if !snowflake_text(&channel) || !snowflake_text(&message) {
         return Err(format!(
@@ -2409,15 +2270,12 @@ fn dispatch_local(kind: &str, channel: &str, mut data: Value) -> bool {
 }
 
 pub fn edit_local_message(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let (channel, message) = unsafe { local_target(state, "edit_local") }?;
+    let (channel, message) = local_target(lua, "edit_local")?;
 
-    let fields = if unsafe { lua::lua_isstring(state, 3) } != 0 {
-        Some(
-            json!({"content": String::from_utf8_lossy(unsafe { lua::to_bytes(state, 3) }.unwrap_or_default())}),
-        )
-    } else if unsafe { lua::is_table(state, 3) } {
-        unsafe { to_json(state, 3, 0) }.filter(Value::is_object)
+    let fields = if lua.is_string(3) {
+        Some(json!({"content": String::from_utf8_lossy(lua.bytes(3).unwrap_or_default())}))
+    } else if lua.is_table(3) {
+        lua.to_json(3, 0).filter(Value::is_object)
     } else {
         None
     };
@@ -2428,99 +2286,83 @@ pub fn edit_local_message(lua: &mut Lua) -> Outcome {
 
     fields["id"] = json!(message);
 
-    unsafe { push_flag(state, dispatch_local("MESSAGE_UPDATE", &channel, fields)) }
+    push_flag(lua, dispatch_local("MESSAGE_UPDATE", &channel, fields))
 }
 
 pub fn delete_local_message(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let (channel, message) = unsafe { local_target(state, "delete_local") }?;
+    let (channel, message) = local_target(lua, "delete_local")?;
 
-    unsafe {
-        push_flag(
-            state,
-            dispatch_local("MESSAGE_DELETE", &channel, json!({"id": message})),
-        )
-    }
+    push_flag(
+        lua,
+        dispatch_local("MESSAGE_DELETE", &channel, json!({"id": message})),
+    )
 }
 
-unsafe fn register_function(
-    state: *mut LuaState,
+fn register_function(
+    lua: &mut Lua,
     permission: Option<Capability>,
     limit: usize,
     message: &str,
     list: impl FnOnce(&mut Plugin) -> &mut Vec<c_int>,
 ) -> Outcome {
     if let Some(permission) = permission {
-        unsafe { require_permission(state, permission) }?;
+        lua.require_permission(permission)?;
     }
 
-    unsafe { check_type(state, 1, lua::TFUNCTION) }?;
-    let list = list(me(state));
+    lua.check_type(1, lua::TFUNCTION)?;
+    let list = list(me(lua));
 
     if list.len() >= limit {
         return Err(message.into());
     }
 
-    let reference = unsafe { reference_at(state, 1) };
+    let reference = lua.reference_at(1);
     list.push(reference);
 
     Ok(0)
 }
 
 pub fn register_outgoing_transform(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        register_function(
-            state,
-            Some(Capability::DiscordMessagesSend),
-            16,
-            "astral.messages.transform: at most 16 transforms per plugin",
-            |plugin| &mut plugin.outgoing_message_transforms,
-        )
-    }
+    register_function(
+        lua,
+        Some(Capability::DiscordMessagesSend),
+        16,
+        "astral.messages.transform: at most 16 transforms per plugin",
+        |plugin| &mut plugin.outgoing_message_transforms,
+    )
 }
 
 pub fn register_media_save_handler(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        register_function(
-            state,
-            Some(Capability::MediaSave),
-            4,
-            "astral.media.on_save: at most 4 handlers per plugin",
-            |plugin| &mut plugin.media_save_handlers,
-        )
-    }
+    register_function(
+        lua,
+        Some(Capability::MediaSave),
+        4,
+        "astral.media.on_save: at most 4 handlers per plugin",
+        |plugin| &mut plugin.media_save_handlers,
+    )
 }
 
 pub fn register_composer_decorator(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        register_function(
-            state,
-            Some(Capability::UiComposer),
-            1,
-            "astral.ui.composer: at most one formatter per plugin",
-            |plugin| &mut plugin.composer_decorators,
-        )
-    }
+    register_function(
+        lua,
+        Some(Capability::UiComposer),
+        1,
+        "astral.ui.composer: at most one formatter per plugin",
+        |plugin| &mut plugin.composer_decorators,
+    )
 }
 
 pub fn register_message_background(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        register_function(
-            state,
-            Some(Capability::UiMessageBackground),
-            1,
-            "astral.ui.message_background: at most one decorator per plugin",
-            |plugin| &mut plugin.message_background_decorators,
-        )
-    }
+    register_function(
+        lua,
+        Some(Capability::UiMessageBackground),
+        1,
+        "astral.ui.message_background: at most one decorator per plugin",
+        |plugin| &mut plugin.message_background_decorators,
+    )
 }
 
 pub fn app_background(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
     let mut colors = [0u32; crate::wire::abi::PATCH_GRADIENT_STOPS];
     let mut angle = 0.0;
 
@@ -2533,41 +2375,27 @@ pub fn app_background(lua: &mut Lua) -> Outcome {
     };
 
     if count == 0 {
-        unsafe { lua::lua_pushnil(state) };
+        lua.push_nil();
         return Ok(1);
     }
 
-    unsafe {
-        crate::json::push_json(
-            state,
-            &json!({ "angle": angle, "colors": colors[..count] }),
-            0,
-        )
-    };
+    lua.push_json(&json!({ "angle": angle, "colors": colors[..count] }), 0);
 
     Ok(1)
 }
 
 pub fn style_text(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        register_function(state, None, usize::MAX, "", |plugin| {
-            &mut plugin.text_stylers
-        })
-    }
+    register_function(lua, None, usize::MAX, "", |plugin| &mut plugin.text_stylers)
 }
 
 pub fn style_sheets(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        register_function(
-            state,
-            None,
-            1,
-            "astral.ui.style_sheets: at most one styler per plugin",
-            |plugin| &mut plugin.sheet_stylers,
-        )
-    }
+    register_function(
+        lua,
+        None,
+        1,
+        "astral.ui.style_sheets: at most one styler per plugin",
+        |plugin| &mut plugin.sheet_stylers,
+    )
 }
 
 fn picked_slot(uri: &str) -> Option<String> {
@@ -2580,10 +2408,9 @@ fn picked_slot(uri: &str) -> Option<String> {
 }
 
 pub fn picked_media(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::MediaPicker) }?;
+    lua.require_permission(Capability::MediaPicker)?;
 
-    let Some(slot) = picked_slot(&unsafe { check_text(state, 1) }?) else {
+    let Some(slot) = picked_slot(&lua.check_text(1)?) else {
         return Ok(0);
     };
 
@@ -2592,41 +2419,34 @@ pub fn picked_media(lua: &mut Lua) -> Outcome {
         return Ok(0);
     };
 
-    unsafe {
-        lua::new_table(state);
+    lua.new_table();
 
-        if let Some(size) = media
-            .get("size")
-            .and_then(Value::as_i64)
-            .filter(|size| *size >= 0)
-        {
-            lua::lua_pushinteger(state, size);
-            lua::set_field(state, -2, "size");
-        }
-
-        lua::lua_pushnumber(
-            state,
-            media.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
-        );
-        lua::set_field(state, -2, "duration");
-        lua::push_str(
-            state,
-            media
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        );
-        lua::set_field(state, -2, "type");
+    if let Some(size) = media
+        .get("size")
+        .and_then(Value::as_i64)
+        .filter(|size| *size >= 0)
+    {
+        lua.push_integer(size);
+        lua.set_field(-2, "size");
     }
+
+    lua.push_number(media.get("duration").and_then(Value::as_f64).unwrap_or(0.0));
+    lua.set_field(-2, "duration");
+    lua.push_str(
+        media
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
+    lua.set_field(-2, "type");
 
     Ok(1)
 }
 
 pub fn picked_video_url(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::MediaPicker) }?;
+    lua.require_permission(Capability::MediaPicker)?;
 
-    let Some(slot) = picked_slot(&unsafe { check_text(state, 1) }?) else {
+    let Some(slot) = picked_slot(&lua.check_text(1)?) else {
         return Ok(0);
     };
 
@@ -2634,7 +2454,7 @@ pub fn picked_video_url(lua: &mut Lua) -> Outcome {
         return Ok(0);
     };
 
-    unsafe { lua::push_str(state, &url) };
+    lua.push_str(&url);
 
     Ok(1)
 }
@@ -2658,10 +2478,9 @@ fn offerable_name(name: &str) -> bool {
 }
 
 pub fn offer_pick(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::MediaOffer) }?;
-    let bytes = unsafe { check_bytes(state, 1) }?.to_vec();
-    let name = unsafe { check_text(state, 2) }?;
+    lua.require_permission(Capability::MediaOffer)?;
+    let bytes = lua.check_bytes(1)?.to_vec();
+    let name = lua.check_text(2)?;
 
     if bytes.is_empty() || bytes.len() > 1024 * 1024 {
         return Err("astral.media.offer_pick: the image is 1 byte to 1 MiB".into());
@@ -2673,23 +2492,21 @@ pub fn offer_pick(lua: &mut Lua) -> Outcome {
 
     let encoded = crate::host::install::encode_base64(&bytes);
 
-    unsafe {
-        push_flag(
-            state,
-            host::platform_flag("offerPick", &json!([encoded, name])),
-        )
-    }
+    push_flag(
+        lua,
+        host::platform_flag("offerPick", &json!([encoded, name])),
+    )
 }
 
-unsafe fn prefixed_registration(
-    state: *mut LuaState,
+fn prefixed_registration(
+    lua: &mut Lua,
     permission: Capability,
     function: &str,
 ) -> Result<(String, String), String> {
-    unsafe { require_permission(state, permission) }?;
-    let prefix = unsafe { check_text(state, 1) }?;
-    let kind = unsafe { opt_text(state, 2, "") }?;
-    unsafe { check_type(state, 3, lua::TFUNCTION) }?;
+    lua.require_permission(permission)?;
+    let prefix = lua.check_text(1)?;
+    let kind = lua.opt_text(2, "")?;
+    lua.check_type(3, lua::TFUNCTION)?;
 
     if prefix.len() < 3 || prefix.len() >= 96 {
         return Err(format!("{function}: id prefix must be 3 to 95 characters"));
@@ -2699,19 +2516,17 @@ unsafe fn prefixed_registration(
 }
 
 pub fn register_node_insert(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let (prefix, kind) =
-        unsafe { prefixed_registration(state, Capability::UiInsert, "astral.ui.insert") }?;
-    let plugin = me(state);
+    let (prefix, kind) = prefixed_registration(lua, Capability::UiInsert, "astral.ui.insert")?;
+    let plugin = me(lua);
 
     if plugin.node_inserts.len() >= 16 {
         return Err("astral.ui.insert: at most 16 inserts per plugin".into());
     }
 
-    let build = unsafe { reference_at(state, 3) };
+    let build = lua.reference_at(3);
 
-    let press = if unsafe { lua::is_function(state, 4) } {
-        unsafe { reference_at(state, 4) }
+    let press = if lua.is_function(4) {
+        lua.reference_at(4)
     } else {
         NOREF
     };
@@ -2732,25 +2547,24 @@ pub fn register_node_insert(lua: &mut Lua) -> Outcome {
 const PROFILE_TAB_LABEL: core::ops::RangeInclusive<usize> = 1..=32;
 
 pub fn register_profile_tab(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::UiInsert) }?;
-    let label = unsafe { check_text(state, 1) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    lua.require_permission(Capability::UiInsert)?;
+    let label = lua.check_text(1)?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     if !PROFILE_TAB_LABEL.contains(&label.chars().count()) {
         return Err("astral.ui.profile_tab: label must be 1 to 32 characters".into());
     }
 
-    let plugin = me(state);
+    let plugin = me(lua);
 
     if plugin.profile_tabs.len() >= 2 || plugin.node_inserts.len() >= 16 {
         return Err("astral.ui.profile_tab: at most 2 profile tabs per plugin".into());
     }
 
-    let build = unsafe { reference_at(state, 2) };
+    let build = lua.reference_at(2);
 
-    let press = if unsafe { lua::is_function(state, 3) } {
-        unsafe { reference_at(state, 3) }
+    let press = if lua.is_function(3) {
+        lua.reference_at(3)
     } else {
         NOREF
     };
@@ -2773,16 +2587,14 @@ pub fn register_profile_tab(lua: &mut Lua) -> Outcome {
 }
 
 pub fn register_node_patch(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let (prefix, kind) =
-        unsafe { prefixed_registration(state, Capability::UiPatch, "astral.ui.patch") }?;
-    let plugin = me(state);
+    let (prefix, kind) = prefixed_registration(lua, Capability::UiPatch, "astral.ui.patch")?;
+    let plugin = me(lua);
 
     if plugin.node_patches.len() >= 32 {
         return Err("astral.ui.patch: at most 32 patches per plugin".into());
     }
 
-    let reference = unsafe { reference_at(state, 3) };
+    let reference = lua.reference_at(3);
     plugin.node_patches.push(crate::host::NodePatch {
         prefix,
         kind,
@@ -2794,24 +2606,23 @@ pub fn register_node_patch(lua: &mut Lua) -> Outcome {
 }
 
 pub fn decorate(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let name = unsafe { check_text(state, 1) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let name = lua.check_text(1)?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     let Some(target @ Target::MessageAuthor) = Target::parse(&name) else {
         return Err(format!("astral.ui.decorate: unsupported target '{name}'"));
     };
 
-    let press = if unsafe { lua::is_none_or_nil(state, 3) } {
+    let press = if lua.is_none_or_nil(3) {
         None
     } else {
-        unsafe { check_type(state, 3, lua::TFUNCTION) }?;
-        Some(unsafe { reference_at(state, 3) })
+        lua.check_type(3, lua::TFUNCTION)?;
+        Some(lua.reference_at(3))
     };
 
-    let reference = unsafe { reference_at(state, 2) };
+    let reference = lua.reference_at(2);
     let registration = DECORATOR_SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1;
-    me(state).decorators.push(crate::host::Decorator {
+    me(lua).decorators.push(crate::host::Decorator {
         target,
         reference,
         registration,
@@ -2823,30 +2634,28 @@ pub fn decorate(lua: &mut Lua) -> Outcome {
 }
 
 pub fn relabel(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let name = unsafe { check_text(state, 1) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let name = lua.check_text(1)?;
+    lua.check_type(2, lua::TFUNCTION)?;
 
     let Some(target) = Target::parse(&name) else {
         return Err(format!("astral.ui.relabel: unsupported target '{name}'"));
     };
 
-    let reference = unsafe { reference_at(state, 2) };
-    me(state).relabelers.push((target, reference));
+    let reference = lua.reference_at(2);
+    me(lua).relabelers.push((target, reference));
 
     Ok(0)
 }
 
 pub fn set_message_text(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::MessagesDisplay) }?;
-    let message = unsafe { message_argument(state, 2) }?;
+    lua.require_permission(Capability::MessagesDisplay)?;
+    let message = lua.message_argument(2)?;
     let texts = &mut host::host().displayed_texts;
 
-    if unsafe { lua::is_none_or_nil(state, 3) } {
+    if lua.is_none_or_nil(3) {
         texts.remove(&message);
     } else {
-        let text = unsafe { check_bytes(state, 3) }?;
+        let text = lua.check_bytes(3)?;
 
         if text.is_empty() || text.len() > host::MAX_DISPLAYED_TEXT {
             return Err(format!(
@@ -2856,7 +2665,8 @@ pub fn set_message_text(lua: &mut Lua) -> Outcome {
         }
 
         let text = String::from_utf8_lossy(text).into_owned();
-        let note = unsafe { crate::host::api::table_text(state, 4, c"note") }
+        let note = lua
+            .table_text(4, c"note")
             .map(|note| clip(&note, 48))
             .unwrap_or_default();
 
@@ -2876,45 +2686,38 @@ pub fn set_message_text(lua: &mut Lua) -> Outcome {
 }
 
 pub fn get_message_text(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::MessagesDisplay) }?;
-    let message = unsafe { message_argument(state, 1) }?;
+    lua.require_permission(Capability::MessagesDisplay)?;
+    let message = lua.message_argument(1)?;
 
     match host::host().displayed_texts.get(&message) {
-        Some((text, _)) => unsafe { lua::push_str(state, text) },
-        None => unsafe { lua::lua_pushnil(state) },
+        Some((text, _)) => lua.push_str(text),
+        None => lua.push_nil(),
     }
 
     Ok(1)
 }
 
 pub fn message_action(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        register_action(state, "astral.ui.message_action", |plugin| {
-            &mut plugin.message_actions
-        })
-    }
+    register_action(lua, "astral.ui.message_action", |plugin| {
+        &mut plugin.message_actions
+    })
 }
 
 pub fn menu_action(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        register_action(state, "astral.ui.menu_action", |plugin| {
-            &mut plugin.menu_actions
-        })
-    }
+    register_action(lua, "astral.ui.menu_action", |plugin| {
+        &mut plugin.menu_actions
+    })
 }
 
-unsafe fn register_action(
-    state: *mut LuaState,
+fn register_action(
+    lua: &mut Lua,
     name: &str,
     actions: impl Fn(&mut Plugin) -> &mut Vec<crate::host::MessageAction>,
 ) -> Outcome {
-    let plugin = me(state);
-    unsafe { require_permission(state, Capability::UiMessageActions) }?;
-    let label = unsafe { check_bytes(state, 1) }?.to_vec();
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
+    let plugin = me(lua);
+    lua.require_permission(Capability::UiMessageActions)?;
+    let label = lua.check_bytes(1)?.to_vec();
+    lua.check_type(2, lua::TFUNCTION)?;
 
     if label.is_empty() || label.len() > MESSAGE_ACTION_LABEL_LIMIT {
         return Err(format!("{name}: label must be 1 to 63 bytes"));
@@ -2930,18 +2733,18 @@ unsafe fn register_action(
     let mut keep_menu = false;
     let mut before_delete = false;
 
-    if unsafe { lua::is_table(state, 3) } {
-        if let Some(chosen) = unsafe { crate::host::api::table_text(state, 3, c"icon") }
+    if lua.is_table(3) {
+        if let Some(chosen) = lua
+            .table_text(3, c"icon")
             .filter(|chosen| chosen.starts_with("res://") && chosen.len() < 120)
         {
             icon = chosen;
         }
 
-        danger = unsafe { crate::host::api::table_flag(state, 3, c"danger") };
-        keep_menu = unsafe { crate::host::api::table_flag(state, 3, c"keep_menu") };
+        danger = lua.table_flag(3, c"danger");
+        keep_menu = lua.table_flag(3, c"keep_menu");
 
-        before_delete = match unsafe { crate::host::api::table_text(state, 3, c"place") }.as_deref()
-        {
+        before_delete = match lua.table_text(3, c"place").as_deref() {
             None | Some("top") => false,
             Some("before_delete") => true,
             Some(_) => {
@@ -2951,12 +2754,12 @@ unsafe fn register_action(
             }
         };
 
-        unsafe { lua::get_field(state, 3, "when") };
+        lua.get_field(3, "when");
 
-        if unsafe { lua::is_function(state, -1) } {
-            when = unsafe { lua::reference(state) };
+        if lua.is_function(-1) {
+            when = lua.reference();
         } else {
-            unsafe { lua::pop(state, 1) };
+            lua.pop(1);
         }
     }
 
@@ -2966,7 +2769,7 @@ unsafe fn register_action(
         identifier = host::NEXT_MESSAGE_ACTION.fetch_add(1, Ordering::Relaxed);
     }
 
-    let reference = unsafe { reference_at(state, 2) };
+    let reference = lua.reference_at(2);
     actions(plugin).push(crate::host::MessageAction {
         identifier,
         label: String::from_utf8_lossy(&label).into_owned(),
@@ -2977,7 +2780,7 @@ unsafe fn register_action(
         reference,
         when,
     });
-    unsafe { lua::lua_pushinteger(state, identifier as i64) };
+    lua.push_integer(identifier as i64);
 
     Ok(1)
 }
@@ -3105,33 +2908,27 @@ fn network_options(mut options: Value) -> Result<Value, &'static str> {
 }
 
 pub fn network_request(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::Network) }?;
+    lua.require_permission(Capability::Network)?;
 
     if !host::platform_has("networkRequest") {
         return Err("astral.net is unavailable on this client".into());
     }
 
-    unsafe { check_type(state, 1, lua::TTABLE) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
-    let options = network_options(unsafe { to_json(state, 1, 0) }.unwrap_or(Value::Null))
-        .map_err(str::to_owned)?;
-    let request = start_request(|plugin| &mut plugin.network_requests, me(state), state, 2);
+    lua.check_type(1, lua::TTABLE)?;
+    lua.check_type(2, lua::TFUNCTION)?;
+    let options =
+        network_options(lua.to_json(1, 0).unwrap_or(Value::Null)).map_err(str::to_owned)?;
+    let request = start_request(|plugin| &mut plugin.network_requests, me(lua), lua, 2);
 
     if matches!(
         host::platform("networkRequest", &json!([request, options])),
         Platform::Threw | Platform::Missing
     ) {
-        abandon_request(
-            |plugin| &mut plugin.network_requests,
-            me(state),
-            state,
-            request,
-        );
+        abandon_request(|plugin| &mut plugin.network_requests, me(lua), lua, request);
         return Err("astral.net.request: could not start the request".into());
     }
 
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
@@ -3195,47 +2992,38 @@ fn discord_request_options(mut options: Value) -> Result<Value, &'static str> {
 }
 
 pub fn discord_request(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::DiscordApi) }?;
+    lua.require_permission(Capability::DiscordApi)?;
 
     if !host::platform_has("discordRequest") {
         return Err("astral.discord.request is unavailable on this client".into());
     }
 
-    unsafe { check_type(state, 1, lua::TTABLE) }?;
-    unsafe { check_type(state, 2, lua::TFUNCTION) }?;
-    let options = discord_request_options(unsafe { to_json(state, 1, 0) }.unwrap_or(Value::Null))
-        .map_err(str::to_owned)?;
-    let request = start_request(|plugin| &mut plugin.network_requests, me(state), state, 2);
+    lua.check_type(1, lua::TTABLE)?;
+    lua.check_type(2, lua::TFUNCTION)?;
+    let options =
+        discord_request_options(lua.to_json(1, 0).unwrap_or(Value::Null)).map_err(str::to_owned)?;
+    let request = start_request(|plugin| &mut plugin.network_requests, me(lua), lua, 2);
 
     if matches!(
         host::platform("discordRequest", &json!([request, options])),
         Platform::Threw | Platform::Missing
     ) {
-        abandon_request(
-            |plugin| &mut plugin.network_requests,
-            me(state),
-            state,
-            request,
-        );
+        abandon_request(|plugin| &mut plugin.network_requests, me(lua), lua, request);
         return Err("astral.discord.request: could not start the request".into());
     }
 
-    unsafe { lua::lua_pushinteger(state, request as i64) };
+    lua.push_integer(request as i64);
 
     Ok(1)
 }
 
 pub fn cancel_network_request(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe {
-        cancel_request(
-            state,
-            Capability::Network,
-            |plugin| &mut plugin.network_requests,
-            "cancelNetworkRequest",
-        )
-    }
+    cancel_request(
+        lua,
+        Capability::Network,
+        |plugin| &mut plugin.network_requests,
+        "cancelNetworkRequest",
+    )
 }
 
 const SHARED_PREFIX: &str = "@";
@@ -3268,29 +3056,24 @@ fn shared_owner(identifier: &str, module: &str) -> Result<&'static Plugin, Strin
 }
 
 pub fn require(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    let plugin = me(state);
-    let name = unsafe { check_text(state, 1) }?;
+    let plugin = me(lua);
+    let name = lua.check_text(1)?;
 
-    unsafe {
-        lua::get_field(state, lua::REGISTRYINDEX, "astral.loaded");
-        lua::get_field(state, -1, &name);
-    }
+    lua.get_field(lua::REGISTRYINDEX, "astral.loaded");
+    lua.get_field(-1, &name);
 
-    if unsafe { lua::lua_type(state, -1) } != lua::TNIL {
+    if lua.kind(-1) != lua::TNIL {
         return Ok(1);
     }
 
-    unsafe { lua::pop(state, 1) };
+    lua.pop(1);
 
     if let Some(library) = name
         .strip_prefix("pluto:")
         .filter(|library| crate::sandbox::is_pluto_library(library))
     {
-        unsafe {
-            lua::get_field(state, lua::REGISTRYINDEX, "_LOADED");
-            lua::get_field(state, -1, library);
-        }
+        lua.get_field(lua::REGISTRYINDEX, "_LOADED");
+        lua.get_field(-1, library);
 
         return Ok(1);
     }
@@ -3330,53 +3113,36 @@ pub fn require(lua: &mut Lua) -> Outcome {
 
     let mode: &core::ffi::CStr = if binary { c"b" } else { c"t" };
 
-    if unsafe {
-        lua::luaL_loadbufferx(
-            state,
-            code.as_ptr().cast(),
-            code.len(),
-            chunk.as_ptr(),
-            mode.as_ptr(),
-        )
-    } != lua::OK
-    {
-        let message =
-            String::from_utf8_lossy(unsafe { lua::to_bytes(state, -1) }.unwrap_or_default())
-                .into_owned();
+    if lua.load_buffer(code, &chunk, mode) != lua::OK {
+        let message = lua.text(-1).unwrap_or_default();
         return Err(message);
     }
 
     if binary {
-        unsafe { crate::stripped_lines::name_stripped(state, &chunk) };
+        lua.name_stripped(&chunk);
     }
 
-    unsafe { lua::push_str(state, &name) };
+    lua.push_str(&name);
 
-    if unsafe { lua::pcall(state, 1, 1) } != lua::OK {
-        let message =
-            String::from_utf8_lossy(unsafe { lua::to_bytes(state, -1) }.unwrap_or_default())
-                .into_owned();
+    if lua.pcall(1, 1) != lua::OK {
+        let message = lua.text(-1).unwrap_or_default();
         return Err(message);
     }
 
-    if unsafe { lua::lua_type(state, -1) } == lua::TNIL {
-        unsafe {
-            lua::pop(state, 1);
-            lua::lua_pushboolean(state, 1);
-        }
+    if lua.kind(-1) == lua::TNIL {
+        lua.pop(1);
+        lua.push_bool(true);
     }
 
-    unsafe {
-        lua::lua_pushvalue(state, -1);
-        lua::set_field(state, -3, &name);
-    }
+    lua.push_value(-1);
+    lua.set_field(-3, &name);
 
     Ok(1)
 }
 
-unsafe fn setting_path(state: *mut LuaState, function: &str) -> Result<Vec<u32>, String> {
-    unsafe { check_type(state, 1, lua::TTABLE) }?;
-    let count = unsafe { lua::luaL_len(state, 1) };
+fn setting_path(lua: &mut Lua, function: &str) -> Result<Vec<u32>, String> {
+    lua.check_type(1, lua::TTABLE)?;
+    let count = lua.len(1);
 
     if !(1..=16).contains(&count) {
         return Err(format!("{function}: a path has 1 to 16 field numbers"));
@@ -3385,10 +3151,10 @@ unsafe fn setting_path(state: *mut LuaState, function: &str) -> Result<Vec<u32>,
     let mut path = Vec::with_capacity(count as usize);
 
     for index in 1..=count {
-        unsafe { lua::lua_rawgeti(state, 1, index) };
-        let valid = unsafe { lua::lua_isinteger(state, -1) } != 0;
-        let field = unsafe { lua::to_integer(state, -1) };
-        unsafe { lua::pop(state, 1) };
+        lua.raw_get_index(1, index);
+        let valid = lua.is_integer(-1);
+        let field = lua.to_integer(-1);
+        lua.pop(1);
 
         if !valid || !(1..=((1 << 29) - 1)).contains(&field) {
             return Err(format!(
@@ -3403,25 +3169,20 @@ unsafe fn setting_path(state: *mut LuaState, function: &str) -> Result<Vec<u32>,
 }
 
 pub fn override_setting(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::DiscordSettings) }?;
-    let path = unsafe { setting_path(state, "astral.discord.override_setting") }?;
+    lua.require_permission(Capability::DiscordSettings)?;
+    let path = setting_path(lua, "astral.discord.override_setting")?;
 
     let value =
-        match unsafe { lua::lua_type(state, 2) } {
-            lua::TBOOLEAN => u64::from(unsafe { lua::lua_toboolean(state, 2) } != 0),
-            _ if unsafe { lua::lua_isinteger(state, 2) } != 0
-                && unsafe { lua::to_integer(state, 2) } >= 0 =>
-            {
-                (unsafe { lua::to_integer(state, 2) }) as u64
-            }
+        match lua.kind(2) {
+            lua::TBOOLEAN => u64::from(lua.to_bool(2)),
+            _ if lua.is_integer(2) && lua.to_integer(2) >= 0 => (lua.to_integer(2)) as u64,
             _ => return Err(
                 "astral.discord.override_setting: the value is a boolean or a non-negative integer"
                     .into(),
             ),
         };
 
-    let plugin = me(state).identifier().to_owned();
+    let plugin = me(lua).identifier().to_owned();
     let changed = crate::discord::settings_override::set(&plugin, path, value)
         .map_err(|error| format!("astral.discord.override_setting: {error}"))?;
 
@@ -3429,21 +3190,20 @@ pub fn override_setting(lua: &mut Lua) -> Outcome {
         crate::discord::settings_override::redispatch();
     }
 
-    unsafe { push_flag(state, changed) }
+    push_flag(lua, changed)
 }
 
 pub fn clear_setting(lua: &mut Lua) -> Outcome {
-    let state = lua.as_ptr();
-    unsafe { require_permission(state, Capability::DiscordSettings) }?;
-    let path = unsafe { setting_path(state, "astral.discord.clear_setting") }?;
-    let plugin = me(state).identifier().to_owned();
+    lua.require_permission(Capability::DiscordSettings)?;
+    let path = setting_path(lua, "astral.discord.clear_setting")?;
+    let plugin = me(lua).identifier().to_owned();
     let changed = crate::discord::settings_override::clear(&plugin, &path);
 
     if changed {
         crate::discord::settings_override::redispatch();
     }
 
-    unsafe { push_flag(state, changed) }
+    push_flag(lua, changed)
 }
 
 #[cfg(test)]
