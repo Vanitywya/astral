@@ -1,11 +1,13 @@
+use crate::handle::Lua;
 use serde_json::{Map, Value, json};
 
 use super::api::{Outcome, check_text, opt_text, push_flag, require_internal};
-use crate::api::{self as lua, LuaState};
+use crate::api as lua;
 use crate::json::{push_json, to_json};
 use crate::wire::{host_names, host_send};
 
-pub unsafe fn call(state: *mut LuaState) -> Outcome {
+pub fn call(lua: &mut Lua) -> Outcome {
+    let state = lua.as_ptr();
     unsafe { require_internal(state, "astral.phoenix.call") }?;
     let module = unsafe { check_text(state, 1) }?;
     let method = unsafe { check_text(state, 2) }?;
@@ -28,7 +30,8 @@ pub unsafe fn call(state: *mut LuaState) -> Outcome {
     }
 }
 
-pub unsafe fn methods(state: *mut LuaState) -> Outcome {
+pub fn methods(lua: &mut Lua) -> Outcome {
+    let state = lua.as_ptr();
     unsafe { require_internal(state, "astral.phoenix.methods") }?;
     let filter = unsafe { opt_text(state, 1, "") }?;
     let names: Map<String, Value> = host_names::matching(&filter)
