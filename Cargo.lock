@@ -217,10 +217,10 @@ dependencies = [
  "adb_client",
  "astral-core",
  "astral-lint",
+ "astral-tools-support",
  "base64 0.22.1",
  "ed25519-dalek",
  "flate2",
- "glob",
  "plist",
  "ratatui",
  "regex",
@@ -234,6 +234,15 @@ dependencies = [
  "ttf-parser",
  "tungstenite",
  "ureq 2.12.1",
+ "workspace-hack",
+ "zip",
+]
+
+[[package]]
+name = "astral-tools-support"
+version = "0.1.0"
+dependencies = [
+ "glob",
  "workspace-hack",
  "zip",
 ]
