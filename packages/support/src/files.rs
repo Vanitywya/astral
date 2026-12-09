@@ -8,8 +8,9 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::diagnostics::disk_full::note_write_failure;
-use crate::support::bridge::{AstralRustString, bytes, epoch_ms, give, path};
+use crate::bridge::{AstralRustString, bytes, epoch_ms, give, path};
+use crate::disk_full::note_write_failure;
+use crate::toml_json::without_nulls;
 
 static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -105,7 +106,7 @@ pub fn read_toml(path: &Path) -> Option<serde_json::Value> {
 }
 
 pub fn write_toml(path: &Path, value: &serde_json::Value) -> bool {
-    let Some(text) = crate::settings::store::without_nulls(value).and_then(|value| toml::to_string(&value).ok()) else {
+    let Some(text) = without_nulls(value).and_then(|value| toml::to_string(&value).ok()) else {
         return false;
     };
     write_atomically(path, text.as_bytes())

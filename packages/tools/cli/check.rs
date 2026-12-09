@@ -52,6 +52,8 @@ fn rust(path: &str) -> bool {
             path,
             &[
                 "packages/core/",
+                "packages/support/",
+                "packages/types/",
                 "packages/tools/",
                 "packages/android/native/",
                 "packages/ios/",
@@ -166,7 +168,15 @@ pub fn rules() -> Vec<Rule> {
             "rust magic numbers",
             |path| {
                 repo::extension(path) == "rs"
-                    && under(path, &["packages/core/", "packages/tools/"])
+                    && under(
+                        path,
+                        &[
+                            "packages/core/",
+                            "packages/support/",
+                            "packages/types/",
+                            "packages/tools/",
+                        ],
+                    )
                     && !path.contains("/tests/")
             },
             |files, _| crate::rust_magic::check(files),
@@ -185,7 +195,7 @@ pub fn rules() -> Vec<Rule> {
         Rule::whole(
             "sdk enums",
             |path| {
-                path == "packages/core/lua/enums.rs" || path == "packages/sdk/library/astral.lua"
+                path == "packages/types/src/enums.rs" || path == "packages/sdk/library/astral.lua"
             },
             |_, _| crate::lua_enums::sync_sdk(true),
         ),
