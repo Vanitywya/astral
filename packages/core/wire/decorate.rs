@@ -1757,10 +1757,16 @@ fn text_block(state: &Row) -> Option<Block> {
     state.blocks.iter().find(|block| !block.media && !block.sticker).cloned()
 }
 
+pub const QUOTE_PREFIX: &str = "astral.quote.";
+
+pub fn quote_identifier(channel: u64, message: u64) -> String {
+    format!("{QUOTE_PREFIX}{channel}.{message}")
+}
+
 fn create_quote_box(out: &mut Out, state: &Row, radius: f64) -> i32 {
     let properties = properties::current();
     let node = tag_id();
-    let jump = crate::app::reply_jump::identifier(state.channel, state.message);
+    let jump = quote_identifier(state.channel, state.message);
     out.create(node, b"view", 8);
     out.prop_string(properties.accessibility_id, jump.as_bytes());
     out.prop_events(properties.on, b"press");
@@ -3516,7 +3522,7 @@ fn tag_signature(tags: &[AstralTag]) -> u64 {
 }
 
 fn decorate_author(decorator: AstralDecorator, message: u64) -> Option<([AstralTag; MAX_TAGS], usize)> {
-    let fallbacks = crate::lua::host::hooks::busy_fallbacks();
+    let fallbacks = super::runtime::runtime().busy_fallbacks();
     let context = AstralDecorationContext {
         prefix: c"message.author:".as_ptr(),
         message_id: message,
@@ -3537,7 +3543,7 @@ fn decorate_author(decorator: AstralDecorator, message: u64) -> Option<([AstralT
     if count != 0 {
         STAT_TAGGED.fetch_add(1, Ordering::Relaxed);
     }
-    if crate::lua::host::hooks::busy_fallbacks() != fallbacks {
+    if super::runtime::runtime().busy_fallbacks() != fallbacks {
         return None;
     }
     Some((tags, count.min(MAX_TAGS)))
@@ -3555,9 +3561,15 @@ fn put_tagged_children(out: &mut Out, parent: i32, children: &[i32], slot: &Tags
     let own_trailing: &[i32] = if after_time_row.is_some() { &[] } else { &slot.trailing };
     let insert_at = timestamp.unwrap_or(children.len());
     let trailing_at = timestamp.map_or(children.len(), |position| position + 1);
-    out.put_children(parent, &merged_children(children, insert_at, &slot.roots, trailing_at, own_trailing));
+    out.put_children(
+        parent,
+        &merged_children(children, insert_at, &slot.roots, trailing_at, own_trailing),
+    );
     if let Some((row, row_children, time_at)) = after_time_row {
-        out.put_children(row, &merged_children(&row_children, row_children.len(), &[], time_at + 1, &slot.trailing));
+        out.put_children(
+            row,
+            &merged_children(&row_children, row_children.len(), &[], time_at + 1, &slot.trailing),
+        );
     }
 }
 
