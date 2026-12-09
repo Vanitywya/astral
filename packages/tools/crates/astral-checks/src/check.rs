@@ -140,7 +140,7 @@ pub fn fixers() -> Vec<Fixer> {
         },
         Fixer {
             name: "rust padding lines",
-            affects: rust_source,
+            affects: rust_file,
             fix: crate::rust_padding::fix_files,
         },
     ]
