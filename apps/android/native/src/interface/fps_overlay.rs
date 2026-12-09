@@ -39,11 +39,14 @@ fn count_frame(env: &mut JNIEnv, frame_time: i64) -> Result<()> {
     let Some(label) = LABEL.get(env)? else {
         return Ok(());
     };
+
     if SAMPLE_START.load(Ordering::Relaxed) == 0 {
         SAMPLE_START.store(frame_time, Ordering::Relaxed);
     }
+
     let frames = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     let elapsed = frame_time - SAMPLE_START.load(Ordering::Relaxed);
+
     if elapsed >= SAMPLE_NANOS {
         let text = env.new_string(format!(
             "{:.0} FPS",
@@ -58,6 +61,7 @@ fn count_frame(env: &mut JNIEnv, frame_time: i64) -> Result<()> {
         FRAMES.store(0, Ordering::Relaxed);
         SAMPLE_START.store(frame_time, Ordering::Relaxed);
     }
+
     post_frame(env)
 }
 
@@ -65,6 +69,7 @@ fn frame_callback<'local>(env: &mut JNIEnv<'local>) -> Result<JObject<'local>> {
     if let Some(callback) = FRAME_CALLBACK.get() {
         return env.new_local_ref(callback.as_obj());
     }
+
     let interface = env.find_class("android/view/Choreographer$FrameCallback")?;
     let callback = java::proxy(
         env,
@@ -78,6 +83,7 @@ fn frame_callback<'local>(env: &mut JNIEnv<'local>) -> Result<JObject<'local>> {
     )?;
     let global = env.new_global_ref(&callback)?;
     let _ = FRAME_CALLBACK.set(global);
+
     Ok(callback)
 }
 
@@ -90,6 +96,7 @@ fn post_frame(env: &mut JNIEnv) -> Result<()> {
         "(Landroid/view/Choreographer$FrameCallback;)V",
         &[JValue::Object(&callback)],
     )?;
+
     Ok(())
 }
 
@@ -122,6 +129,7 @@ fn dp(env: &mut JNIEnv, context: &JObject, value: f32) -> Result<i32> {
             ],
         )?
         .f()?;
+
     Ok(pixels as i32)
 }
 
@@ -134,9 +142,11 @@ fn status_bar_height(env: &mut JNIEnv, activity: &JObject, decor: &JObject) -> R
             &[],
         )?
         .l()?;
+
     if insets.is_null() {
         return dp(env, activity, 24.0);
     }
+
     let bars = env
         .call_static_method("android/view/WindowInsets$Type", "statusBars", "()I", &[])?
         .i()?;
@@ -148,6 +158,7 @@ fn status_bar_height(env: &mut JNIEnv, activity: &JObject, decor: &JObject) -> R
             &[JValue::Int(bars)],
         )?
         .l()?;
+
     env.get_field(&edges, "top", "I")?.i()
 }
 
@@ -222,6 +233,7 @@ fn label<'local>(env: &mut JNIEnv<'local>, activity: &JObject) -> Result<JObject
     env.call_method(&view, "setClickable", "(Z)V", &[JValue::Bool(0)])?;
     env.call_method(&view, "setFocusable", "(Z)V", &[JValue::Bool(0)])?;
     env.call_method(&view, "setElevation", "(F)V", &[JValue::Float(f32::MAX)])?;
+
     Ok(view)
 }
 
@@ -234,10 +246,12 @@ fn detach(env: &mut JNIEnv) -> Result<()> {
         "(Landroid/view/Choreographer$FrameCallback;)V",
         &[JValue::Object(&callback)],
     )?;
+
     if let Some(view) = LABEL.get(env)? {
         let parent = env
             .call_method(&view, "getParent", "()Landroid/view/ViewParent;", &[])?
             .l()?;
+
         if !parent.is_null() {
             env.call_method(
                 &parent,
@@ -247,6 +261,7 @@ fn detach(env: &mut JNIEnv) -> Result<()> {
             )?;
         }
     }
+
     LABEL.set(env, None)
 }
 
@@ -254,15 +269,19 @@ fn attach(env: &mut JNIEnv, activity: &JObject) -> Result<()> {
     if !WANTED.load(Ordering::Relaxed) {
         return Ok(());
     }
+
     let decor = screen_geometry::decor_view(env, activity)?;
+
     if let Some(existing) = LABEL.get(env)? {
         let parent = env
             .call_method(&existing, "getParent", "()Landroid/view/ViewParent;", &[])?
             .l()?;
+
         if env.is_same_object(&parent, &decor)? {
             return Ok(());
         }
     }
+
     detach(env)?;
     let view = label(env, activity)?;
     let params = env.new_object(
@@ -287,6 +306,7 @@ fn attach(env: &mut JNIEnv, activity: &JObject) -> Result<()> {
     LABEL.set(env, Some(&view))?;
     FRAMES.store(0, Ordering::Relaxed);
     SAMPLE_START.store(0, Ordering::Relaxed);
+
     post_frame(env)
 }
 
@@ -294,7 +314,9 @@ pub fn resumed(env: &mut JNIEnv, activity: &JObject) -> Result<()> {
     if !WANTED.load(Ordering::Relaxed) {
         return Ok(());
     }
+
     let activity = env.new_global_ref(activity)?;
+
     java::on_main(env, move |env| attach(env, activity.as_obj()))
 }
 
@@ -307,5 +329,6 @@ pub fn show(env: &mut JNIEnv, on: bool) -> Result<bool> {
         (true, Some(activity)) => attach(env, activity.as_obj()),
         _ => detach(env),
     })?;
+
     Ok(true)
 }

@@ -15,6 +15,7 @@ use jni::objects::{JClass, JObject, JObjectArray};
 use serde_json::{Value, json};
 
 use crate::runtime::bridge::{self, JniBridge};
+
 use crate::{
     assets::font_packs, assets::resource_images, assets::web_scripts, host::web_auth,
     interface::composer, interface::cutout_overlay, interface::documents,
@@ -38,11 +39,13 @@ struct Application {
 
 fn string_field(env: &mut JNIEnv, object: &JObject, name: &str) -> Result<String> {
     let value = env.get_field(object, name, "Ljava/lang/String;")?.l()?;
+
     java::text(env, &value)
 }
 
 fn strings_field(env: &mut JNIEnv, object: &JObject, name: &str) -> Result<Vec<String>> {
     let value = env.get_field(object, name, "[Ljava/lang/String;")?.l()?;
+
     strings(env, &JObjectArray::from(value))
 }
 
@@ -50,13 +53,16 @@ fn strings(env: &mut JNIEnv, array: &JObjectArray) -> Result<Vec<String>> {
     if array.is_null() {
         return Ok(Vec::new());
     }
+
     let length = env.get_array_length(array)?;
     let mut values = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
+
     for index in 0..length {
         let element = env.get_object_array_element(array, index)?;
         values.push(java::text(env, &element)?);
         env.delete_local_ref(element)?;
     }
+
     Ok(values)
 }
 
@@ -103,6 +109,7 @@ fn language_tag(env: &mut JNIEnv, locale: &JObject) -> Result<String> {
     let tag = env
         .call_method(locale, "toLanguageTag", "()Ljava/lang/String;", &[])?
         .l()?;
+
     java::text(env, &tag)
 }
 
@@ -133,6 +140,7 @@ fn languages(env: &mut JNIEnv) -> Vec<String> {
             .l()?;
         let size = env.call_method(&list, "size", "()I", &[])?.i()?;
         let mut tags = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+
         for index in 0..size {
             let locale = env
                 .call_method(
@@ -145,6 +153,7 @@ fn languages(env: &mut JNIEnv) -> Vec<String> {
             tags.push(language_tag(env, &locale)?);
             env.delete_local_ref(locale)?;
         }
+
         Ok(tags)
     })
     .unwrap_or_default()
@@ -156,6 +165,7 @@ fn environment(env: &mut JNIEnv) -> Value {
     let release = build_text(env, "android/os/Build$VERSION", "RELEASE");
     let sdk = java::attempt(env, java::sdk_level).unwrap_or_default();
     let abi = first_abi(env);
+
     json!({
         "schema": 2,
         "platform": "android",
@@ -225,10 +235,13 @@ unsafe extern "C" fn invoke_host(frame: *const u8, length: usize) -> core::ffi::
     let Some(bridge) = HOST_BRIDGE.get() else {
         return 0;
     };
+
     if frame.is_null() || length == 0 {
         return 0;
     }
+
     let frame = unsafe { core::slice::from_raw_parts(frame, length) };
+
     core::ffi::c_int::from(bridge.invoke_host(frame))
 }
 
@@ -273,6 +286,7 @@ fn initialize(
         discord_version: discord_version(env),
         environment: environment(env),
     };
+
     app::initialize_in_background(launch)
 }
 
@@ -349,6 +363,7 @@ fn read_param<'local>(
     let loader = env
         .call_method(param, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
         .l()?;
+
     Ok((
         Application::read(env, &info)?,
         string_field(env, &module_info, "sourceDir")?,
@@ -366,16 +381,19 @@ pub fn start(
         read_param(env, module, param).map_err(|error| java::describe_failure(env, &error))?;
     java::prepare(env, module, &loader, handler)
         .map_err(|error| java::describe_failure(env, &error))?;
+
     if let Err(error) = startup::keep_phoenix(&application.data_directory) {
         bridge::log(&format!(
             "Failed to keep Phoenix as Discord's client: {error}"
         ));
     }
+
     if let Err(error) =
         startup::open_phoenix_access(env, &application.native_directory, &application.apks())
     {
         bridge::log(&format!("Failed to prepare Phoenix access: {error}"));
     }
+
     let names = property_names(env, &application);
     let resources = startup::extract_resources(&module_apk, &application.data_directory)
         .map_err(|error| format!("Failed to extract astral's resources: {error}"))?;
@@ -392,5 +410,6 @@ pub fn start(
     install_guest_host(env);
     resolve_host_names(env, &application);
     install_network(env, &application);
+
     Ok(())
 }

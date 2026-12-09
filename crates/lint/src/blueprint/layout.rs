@@ -32,9 +32,11 @@ impl Placer<'_> {
         let Some(node) = self.graph.node(id) else {
             return TITLE_HEIGHT;
         };
+
         let linked = self.graph.source_of(id, "callee").is_some();
         let spec = spec_of(&node.kind, &node.values, linked, self.api);
         let rows = spec.fields.len() + spec.inputs.len().max(spec.outputs.len());
+
         TITLE_HEIGHT + ROW_HEIGHT * rows as f64
     }
 
@@ -65,45 +67,59 @@ impl Placer<'_> {
         if self.placed.contains(&id) {
             return top;
         }
+
         self.place(id, x, top);
+
         if !self.exec_children(id).is_empty() {
             closures.push(id);
         }
+
         let mut cursor = top;
+
         for child in self.data_inputs(id) {
             cursor = self.data(child, x - COLUMN, cursor, closures);
         }
+
         (top + self.height(id) + GAP).max(cursor)
     }
 
     fn chain(&mut self, first: Option<u32>, x: f64, mut y: f64) -> f64 {
         let mut current = first;
+
         while let Some(id) = current {
             if self.placed.contains(&id) {
                 break;
             }
+
             self.place(id, x, y);
             let mut closures = Vec::new();
             let mut cursor = y;
+
             for child in self.data_inputs(id) {
                 cursor = self.data(child, x - COLUMN, cursor, &mut closures);
             }
+
             let mut below = (y + self.height(id) + GAP).max(cursor);
+
             for child in self.exec_children(id) {
                 below = self.chain(Some(child), x + INDENT, below);
             }
+
             for closure in closures {
                 let start = self
                     .positions
                     .get(&closure)
                     .map_or(x, |position| position.0);
+
                 for child in self.exec_children(closure) {
                     below = self.chain(Some(child), start + INDENT, below);
                 }
             }
+
             y = below;
             current = self.graph.target_of(id, "next");
         }
+
         y
     }
 }
@@ -116,6 +132,7 @@ pub fn arrange(graph: &mut Graph, api: &Api, layout: &Layout) {
             positions: BTreeMap::new(),
             placed: BTreeSet::new(),
         };
+
         let roots: Vec<u32> = graph
             .nodes
             .iter()
@@ -123,6 +140,7 @@ pub fn arrange(graph: &mut Graph, api: &Api, layout: &Layout) {
             .map(|node| node.id)
             .collect();
         let mut bottom = 0.0;
+
         for root in roots {
             placer.place(root, 0.0, bottom);
             bottom = placer.chain(
@@ -131,17 +149,21 @@ pub fn arrange(graph: &mut Graph, api: &Api, layout: &Layout) {
                 bottom + TITLE_HEIGHT * 2.0,
             );
         }
+
         let loose: Vec<u32> = graph
             .nodes
             .iter()
             .map(|node| node.id)
             .filter(|id| !placer.placed.contains(id))
             .collect();
+
         for id in loose {
             bottom = placer.chain(Some(id), INDENT, bottom + GAP);
         }
+
         placer.positions
     };
+
     for node in &mut graph.nodes {
         if let Some(saved) = layout.positions.get(&node.key) {
             node.x = saved[0];

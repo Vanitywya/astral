@@ -6,19 +6,24 @@ use serde_json::{Map, Value, json};
 const PROPERTY_VALUE_MAX: usize = 92;
 const SELINUX_ENFORCE: &str = "/sys/fs/selinux/enforce";
 const NATIVE_LIBRARIES: &str = "lib/";
+
 const DISCORD_CERTIFICATE: &str =
     "3c39d23cf9367849a5c699395647fe0e5bfea5a1f1f40d8c717ddc70f8bfa113";
+
 const PATCH_CONFIGS: [(&str, &str); 2] = [
     ("NPatch", "assets/npatch/config.json"),
     ("LSPatch", "assets/lspatch/config.json"),
 ];
+
 const XPOSED_MODULE: &str = "Xposed module";
+
 const ABI_SPLITS: [&str; 4] = [
     "config.arm64_v8a",
     "config.armeabi_v7a",
     "config.x86_64",
     "config.x86",
 ];
+
 const ABI_PROPERTY: &str = "ro.product.cpu.abilist";
 const BUILD_TAGS_PROPERTY: &str = "ro.build.tags";
 const ADOPTABLE_STORAGE: &str = "/mnt/expand/";
@@ -75,13 +80,16 @@ fn property(key: &str) -> Option<String> {
     let name = CString::new(key).ok()?;
     let mut value = [0 as c_char; PROPERTY_VALUE_MAX];
     let length = unsafe { __system_property_get(name.as_ptr(), value.as_mut_ptr()) };
+
     if length <= 0 {
         return None;
     }
+
     let text = unsafe { CStr::from_ptr(value.as_ptr()) }
         .to_string_lossy()
         .trim()
         .to_owned();
+
     (!text.is_empty()).then_some(text)
 }
 
@@ -129,6 +137,7 @@ fn vendor_skin() -> String {
             )
         }),
     ];
+
     skins
         .iter()
         .find_map(|(key, label)| property(key).map(|value| label(&value)))
@@ -161,6 +170,7 @@ fn emulator() -> Option<String> {
     if property(WAYDROID_PROPERTY).is_some() {
         return Some("Waydroid".to_owned());
     }
+
     EMULATOR_FILES
         .iter()
         .find(|(path, _)| std::path::Path::new(path).exists())
@@ -175,9 +185,11 @@ fn is_merged_apk(source: &str, has_splits: bool) -> bool {
     if has_splits || source.is_empty() {
         return false;
     }
+
     let Ok(file) = std::fs::File::open(source) else {
         return false;
     };
+
     zip::ZipArchive::new(file)
         .map(|archive| {
             archive
@@ -204,6 +216,7 @@ fn merge_device(device: &mut Map<String, Value>) {
         Value::Bool,
     );
     device.remove("selinuxFallback");
+
     for (key, value) in [
         ("host", json!(host)),
         ("selinux", selinux),
@@ -231,13 +244,16 @@ fn patch_mode(source: &str) -> String {
     let Ok(file) = std::fs::File::open(source) else {
         return XPOSED_MODULE.to_owned();
     };
+
     let Ok(mut archive) = zip::ZipArchive::new(file) else {
         return XPOSED_MODULE.to_owned();
     };
+
     for (name, path) in PATCH_CONFIGS {
         let Ok(mut entry) = archive.by_name(path) else {
             continue;
         };
+
         let mut config = String::new();
         let _ = std::io::Read::read_to_string(&mut entry, &mut config);
         let local = serde_json::from_str::<Value>(&config)
@@ -246,6 +262,7 @@ fn patch_mode(source: &str) -> String {
             .unwrap_or(false);
         return format!("{name} {}", if local { "local" } else { "integrated" });
     }
+
     XPOSED_MODULE.to_owned()
 }
 
@@ -255,6 +272,7 @@ fn missing_splits(split_names: &[String]) -> Vec<String> {
     else {
         return Vec::new();
     };
+
     if split_names.is_empty()
         || split_names
             .iter()
@@ -262,11 +280,13 @@ fn missing_splits(split_names: &[String]) -> Vec<String> {
     {
         return Vec::new();
     }
+
     vec![format!("config.{}", abi.replace('-', "_"))]
 }
 
 fn clone_user() -> String {
     let user = unsafe { libc::getuid() } / USERS_PER_RANGE;
+
     if user == 0 {
         String::new()
     } else {
@@ -295,6 +315,7 @@ fn merge_install(install: &mut Map<String, Value>) {
         .and_then(Value::as_str)
         .filter(|profile| !profile.is_empty())
         .map_or_else(clone_user, str::to_owned);
+
     for (key, value) in [
         (
             "merged",
@@ -323,9 +344,11 @@ fn merge_install(install: &mut Map<String, Value>) {
 
 pub fn merge(platform: &str) -> String {
     let mut facts = serde_json::from_str::<Value>(platform).unwrap_or_else(|_| json!({}));
+
     if let Some(device) = facts.get_mut("device").and_then(Value::as_object_mut) {
         merge_device(device);
     }
+
     let adoptable = facts
         .get_mut("install")
         .and_then(Value::as_object_mut)
@@ -333,11 +356,13 @@ pub fn merge(platform: &str) -> String {
             merge_install(install);
             install.remove("adoptable").unwrap_or(Value::Bool(false))
         });
+
     if let (Some(adoptable), Some(device)) = (
         adoptable,
         facts.get_mut("device").and_then(Value::as_object_mut),
     ) {
         device.insert("adoptable".to_owned(), adoptable);
     }
+
     facts.to_string()
 }

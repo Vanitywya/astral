@@ -16,5 +16,6 @@ fn strip_spans(value: &mut Value) {
 pub fn origin(statement: &Statement) -> String {
     let mut value = serde_json::to_value(statement).unwrap_or(Value::Null);
     strip_spans(&mut value);
+
     value.to_string()
 }

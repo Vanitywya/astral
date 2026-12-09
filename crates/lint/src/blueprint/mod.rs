@@ -21,11 +21,13 @@ pub fn to_graph(source: &str, api: &Api, layout: &Layout) -> Result<Graph, Strin
     builder.root(&block);
     let mut graph = builder.graph;
     arrange(&mut graph, api, layout);
+
     Ok(graph)
 }
 
 pub fn to_lua(graph: &Graph, source: &str) -> Result<String, String> {
     let block = Lowering::new(graph).root()?;
+
     Ok(print(&block, Some(source)))
 }
 
@@ -40,6 +42,7 @@ pub fn refresh(previous: &Graph, source: &str, api: &Api) -> Result<Graph, Strin
     let mut next =
         previous.nodes.iter().map(|node| node.id).max().unwrap_or(0) + graph.nodes.len() as u32 + 1;
     let mut renamed = BTreeMap::new();
+
     for node in &mut graph.nodes {
         let id = ids.get(node.key.as_str()).copied().unwrap_or_else(|| {
             next += 1;
@@ -48,9 +51,11 @@ pub fn refresh(previous: &Graph, source: &str, api: &Api) -> Result<Graph, Strin
         renamed.insert(node.id, id);
         node.id = id;
     }
+
     for link in &mut graph.links {
         link.from.node = renamed[&link.from.node];
         link.to.node = renamed[&link.to.node];
     }
+
     Ok(graph)
 }

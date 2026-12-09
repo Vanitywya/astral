@@ -34,12 +34,15 @@ fn identifier_at(env: &mut JNIEnv, root: &JObject, x: i32, y: i32) -> Result<Opt
     let bounds = env.new_object("android/graphics/Rect", "()V", &[])?;
     let mut pending = vec![env.new_local_ref(root)?];
     let mut visited = 0;
+
     while let Some(view) = pending.pop() {
         if visited >= MAXIMUM_VISITED {
             break;
         }
+
         visited += 1;
         let shown = env.call_method(&view, "isShown", "()Z", &[])?.z()?;
+
         if !shown
             || !env
                 .call_method(
@@ -61,6 +64,7 @@ fn identifier_at(env: &mut JNIEnv, root: &JObject, x: i32, y: i32) -> Result<Opt
             env.delete_local_ref(view)?;
             continue;
         }
+
         let node = env
             .call_method(
                 &view,
@@ -69,22 +73,27 @@ fn identifier_at(env: &mut JNIEnv, root: &JObject, x: i32, y: i32) -> Result<Opt
                 &[],
             )?
             .l()?;
+
         if !node.is_null() {
             let name = env
                 .call_method(&node, "getViewIdResourceName", "()Ljava/lang/String;", &[])?
                 .l()?;
             let identifier = java::text(env, &name)?;
+
             if NOTED_PREFIXES
                 .iter()
                 .any(|prefix| identifier.starts_with(prefix))
             {
                 return Ok(Some(identifier));
             }
+
             env.delete_local_ref(name)?;
             env.delete_local_ref(node)?;
         }
+
         if env.is_instance_of(&view, &view_group)? {
             let count = env.call_method(&view, "getChildCount", "()I", &[])?.i()?;
+
             for index in 0..count {
                 let child = env
                     .call_method(
@@ -94,13 +103,16 @@ fn identifier_at(env: &mut JNIEnv, root: &JObject, x: i32, y: i32) -> Result<Opt
                         &[JValue::Int(index)],
                     )?
                     .l()?;
+
                 if !child.is_null() {
                     pending.push(child);
                 }
             }
         }
+
         env.delete_local_ref(view)?;
     }
+
     Ok(None)
 }
 
@@ -108,16 +120,21 @@ fn note_pressed(env: &mut JNIEnv, activity: &JObject, x: f32, y: f32) -> Result<
     let window = env
         .call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?
         .l()?;
+
     if window.is_null() {
         return Ok(());
     }
+
     let decor = env
         .call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?
         .l()?;
+
     if decor.is_null() {
         return Ok(());
     }
+
     let found = env.with_local_frame(64, |env| identifier_at(env, &decor, x as i32, y as i32))?;
+
     if let Some(identifier) = found {
         unsafe {
             astral_core::wire::ids::astral_wire_note_pressed_identifier(
@@ -126,11 +143,13 @@ fn note_pressed(env: &mut JNIEnv, activity: &JObject, x: f32, y: f32) -> Result<
             )
         };
     }
+
     Ok(())
 }
 
 fn record_touch(env: &mut JNIEnv, chain: &JObject) -> Result<()> {
     let event = java::argument(env, chain, 0)?;
+
     if event.is_null()
         || env
             .call_method(&event, "getActionMasked", "()I", &[])?
@@ -139,9 +158,11 @@ fn record_touch(env: &mut JNIEnv, chain: &JObject) -> Result<()> {
     {
         return Ok(());
     }
+
     let x = env.call_method(&event, "getRawX", "()F", &[])?.f()?;
     let y = env.call_method(&event, "getRawY", "()F", &[])?.f()?;
     let activity = java::this_object(env, chain)?;
+
     if let Some(weak) = env.new_weak_ref(&activity)? {
         *LAST_TOUCH
             .lock()
@@ -151,6 +172,7 @@ fn record_touch(env: &mut JNIEnv, chain: &JObject) -> Result<()> {
             activity: weak,
         });
     }
+
     note_pressed(env, &activity, x, y)
 }
 
@@ -158,6 +180,7 @@ pub fn watch_touches(env: &mut JNIEnv) -> Result<()> {
     let activity = env.find_class("android/app/Activity")?;
     let motion_event = env.find_class("android/view/MotionEvent")?;
     let dispatch = java::declared_method(env, &activity, "dispatchTouchEvent", &[&motion_event])?;
+
     java::hook(env, &dispatch, |env, chain| {
         let recorded = record_touch(env, chain);
         java::log_failure(env, "note the pressed node", recorded);
@@ -184,6 +207,7 @@ fn density_and_width(env: &mut JNIEnv, activity: &JObject) -> Result<(f32, i32)>
         .l()?;
     let density = env.get_field(&metrics, "density", "F")?.f()?;
     let width = env.get_field(&metrics, "widthPixels", "I")?.i()?;
+
     Ok((density, width))
 }
 
@@ -196,9 +220,11 @@ fn safe_top(env: &mut JNIEnv, decor: &JObject) -> Result<i32> {
             &[],
         )?
         .l()?;
+
     if insets.is_null() {
         return Ok(0);
     }
+
     env.call_method(&insets, "getSystemWindowInsetTop", "()I", &[])?
         .i()
 }
@@ -265,6 +291,7 @@ fn label<'local>(
             JValue::Int(MEASURE_UNSPECIFIED),
         ],
     )?;
+
     Ok(label)
 }
 
@@ -273,9 +300,11 @@ fn dismiss_shown(env: &mut JNIEnv) -> Result<()> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
+
     if let Some(popup) = shown {
         env.call_method(popup.as_obj(), "dismiss", "()V", &[])?;
     }
+
     Ok(())
 }
 
@@ -283,15 +312,18 @@ fn dismiss_if_shown(env: &mut JNIEnv, popup: &GlobalRef) -> Result<()> {
     let mut shown = SHOWN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+
     let same = match shown.as_ref() {
         Some(current) => env.is_same_object(current.as_obj(), popup.as_obj())?,
         None => false,
     };
+
     if same {
         *shown = None;
         drop(shown);
         env.call_method(popup.as_obj(), "dismiss", "()V", &[])?;
     }
+
     Ok(())
 }
 
@@ -301,15 +333,19 @@ fn show_now(env: &mut JNIEnv, text: &str) -> Result<()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .map(|touch| (touch.x, touch.y, touch.activity.clone()));
+
     let Some((x, y, weak)) = touch else {
         return Ok(());
     };
+
     let Some(activity) = weak.upgrade_local(env)? else {
         return Ok(());
     };
+
     if env.call_method(&activity, "isFinishing", "()Z", &[])?.z()? {
         return Ok(());
     }
+
     dismiss_shown(env)?;
     let (density, screen) = density_and_width(env, &activity)?;
     let density_f64 = f64::from(density);
@@ -351,11 +387,13 @@ fn show_now(env: &mut JNIEnv, text: &str) -> Result<()> {
             JValue::Int(padding_y),
         ],
     )?;
+
     let body_top = if placed.below {
         tooltip::ARROW_HEIGHT
     } else {
         0.0
     };
+
     let popup = env.new_object(
         "android/widget/PopupWindow",
         "(Landroid/view/View;IIZ)V",
@@ -391,6 +429,7 @@ fn show_now(env: &mut JNIEnv, text: &str) -> Result<()> {
     *SHOWN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(popup.clone());
+
     java::on_main_after(env, i64::from(tooltip::VISIBLE_MS), move |env| {
         dismiss_if_shown(env, &popup)
     })
@@ -400,7 +439,9 @@ pub fn show(vm: &JavaVM, text: String) -> bool {
     let Ok(mut env) = vm.attach_current_thread() else {
         return false;
     };
+
     let posted = java::on_main(&mut env, move |env| show_now(env, &text));
+
     match posted {
         Ok(()) => true,
         Err(error) => {

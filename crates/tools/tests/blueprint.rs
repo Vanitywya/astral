@@ -11,10 +11,12 @@ fn plugin_sources() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/addons/plugins");
     let mut found = Vec::new();
     let mut pending = vec![root];
+
     while let Some(directory) = pending.pop() {
         for entry in std::fs::read_dir(&directory).expect("plugin folder") {
             let path = entry.expect("entry").path();
             let tests = path.file_name().is_some_and(|name| name == "tests");
+
             if path.is_dir() && !tests {
                 pending.push(path);
             } else if path.extension().is_some_and(|extension| extension == "lua") {
@@ -22,7 +24,9 @@ fn plugin_sources() -> Vec<PathBuf> {
             }
         }
     }
+
     found.sort();
+
     found
 }
 
@@ -40,34 +44,42 @@ fn api() -> Api {
 #[test]
 fn every_plugin_comes_back_from_its_blueprint_unchanged() {
     let mut failures = Vec::new();
+
     for path in plugin_sources() {
         let source = std::fs::read_to_string(&path).expect("source");
         let graph = to_graph(&source, &api(), &Layout::default()).expect("graph");
+
         match to_lua(&graph, &source) {
             Ok(lua) if lua == format(&source) => {}
             Ok(_) => failures.push(format!("{}: differs", path.display())),
             Err(error) => failures.push(format!("{}: {error}", path.display())),
         }
     }
+
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn every_plugin_blueprint_prints_canonically_once_its_spans_are_gone() {
     let mut failures = Vec::new();
+
     for path in plugin_sources() {
         let source = std::fs::read_to_string(&path).expect("source");
         let mut graph = to_graph(&source, &api(), &Layout::default()).expect("graph");
+
         for node in &mut graph.nodes {
             node.span = None;
         }
+
         let expected = print(&parse(&source).expect("parse"), None);
+
         match to_lua(&graph, &source) {
             Ok(lua) if lua == expected => {}
             Ok(_) => failures.push(format!("{}: differs", path.display())),
             Err(error) => failures.push(format!("{}: {error}", path.display())),
         }
     }
+
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -151,9 +163,11 @@ fn pluto_classes_come_back_from_their_blueprint() {
     assert!(graph.nodes.iter().any(|node| node.kind == "new"));
     assert_eq!(to_lua(&graph, source).expect("lua"), format(source));
     let mut spanless = graph.clone();
+
     for node in &mut spanless.nodes {
         node.span = None;
     }
+
     assert_eq!(
         to_lua(&spanless, source).expect("lua"),
         print(&parse(source).expect("parse"), None)

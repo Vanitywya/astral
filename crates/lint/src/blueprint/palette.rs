@@ -188,6 +188,7 @@ pub fn palette(api: &Api) -> Vec<Category> {
             )
         })
         .collect();
+
     vec![
         category("Statements", statements),
         category("Control", control),
