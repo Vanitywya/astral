@@ -3917,8 +3917,10 @@ dependencies = [
 name = "workspace-hack"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "bitflags 2.13.2",
  "bytemuck",
+ "cc",
  "curve25519-dalek",
  "ed25519",
  "ed25519-dalek",
@@ -3932,11 +3934,13 @@ dependencies = [
  "libc",
  "log",
  "num-traits",
+ "once_cell",
  "percent-encoding",
  "plist",
  "proc-macro2",
  "quote",
  "regex-automata",
+ "regex-lite",
  "regex-syntax",
  "resvg",
  "rustix",
