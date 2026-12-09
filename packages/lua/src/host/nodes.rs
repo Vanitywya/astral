@@ -13,16 +13,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 
-use crate::api::{self as lua, LuaState, NOREF};
+use crate::api::{NOREF, TNIL, TSTRING};
+use crate::handle::Lua;
 
 use crate::host::hooks::{
-    busy, c_text, deferred, guild_of, message_author, patch_color, patch_number, patch_quad,
-    push_snowflake_field, push_target_author, push_target_channel, read_node_patch,
-    resolve_channel, running_plugins, set_optional, set_text, snowflake, write_raw, write_text,
+    busy, c_text, deferred, guild_of, message_author, resolve_channel, running_plugins, snowflake,
+    write_raw, write_text,
 };
 
 use crate::host::{self as host, NodeInsert, Plugin};
-use crate::json::to_json;
 use crate::support::bridge::AstralRustString;
 
 use crate::wire::abi::{
@@ -72,6 +71,21 @@ const TAG_ORIGINAL_POSTER: c_int = 1;
 const TAG_ICON: c_int = 2;
 const TAG_TEXT: c_int = 3;
 const TAG_BARS: c_int = 4;
+
+fn plugin_lua(plugin: *mut Plugin) -> Lua {
+    unsafe { Lua::from_raw((*plugin).state()) }
+}
+
+fn set_text(lua: &mut Lua, key: &str, value: &str) {
+    lua.push_str(value);
+    lua.set_field(-2, key);
+}
+
+fn set_optional(lua: &mut Lua, key: &str, value: &str) {
+    if !value.is_empty() {
+        set_text(lua, key, value);
+    }
+}
 
 fn plugin_icon_uri(plugin: &Plugin, icon: &str) -> Option<String> {
     if icon.len() >= 500 {
@@ -133,20 +147,17 @@ pub unsafe extern "C" fn astral_lua_image_rewrite(
                 continue;
             }
 
-            let state = unsafe { (*plugin).state() };
-
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::push_str(state, &current);
-            }
+            let mut lua = plugin_lua(plugin);
+            lua.push_reference(reference);
+            lua.push_str(&current);
 
             if !host::call(plugin, 1, 1, "image rewrite") {
                 host::fail_and_stop(plugin);
                 break;
             }
 
-            if unsafe { lua::lua_isstring(state, -1) } != 0
-                && let Some(next) = unsafe { lua::to_bytes(state, -1) }
+            if lua.is_string(-1)
+                && let Some(next) = lua.bytes(-1)
                 && !next.is_empty()
                 && next.len() < capacity
                 && next.starts_with(b"http")
@@ -158,7 +169,7 @@ pub unsafe extern "C" fn astral_lua_image_rewrite(
                 changed = true;
             }
 
-            unsafe { lua::pop(state, 1) };
+            lua.pop(1);
         }
     }
 
@@ -185,54 +196,51 @@ fn matched_text(identifier: *const core::ffi::c_char) -> Option<String> {
 
 const TEXT_MARKER: &[u8] = crate::wire::patch::TEXT_SUFFIX_PREFIX;
 
-unsafe fn push_patch_target(
-    state: *mut LuaState,
+fn push_patch_target(
+    lua: &mut Lua,
     target: &AstralPatchTarget,
     prefix_length: usize,
     extended: bool,
 ) {
     let identifier = unsafe { c_text(target.identifier) };
+    let kind = unsafe { c_text(target.kind) };
 
-    unsafe {
-        lua::lua_createtable(state, 0, 6);
-        set_text(state, "id", &identifier);
-        set_text(
-            state,
-            "key",
-            identifier.get(prefix_length..).unwrap_or_default(),
-        );
-        set_text(state, "type", &c_text(target.kind));
-        push_snowflake_field(state, "message_id", target.message_id);
-        push_target_author(state, target);
-        push_target_channel(state, target);
+    lua.create_table(0, 6);
+    set_text(lua, "id", &identifier);
+    set_text(
+        lua,
+        "key",
+        identifier.get(prefix_length..).unwrap_or_default(),
+    );
+    set_text(lua, "type", &kind);
+    lua.set_snowflake_field("message_id", target.message_id);
+    lua.set_target_author(target);
+    lua.set_target_channel(target);
 
-        if let Some(text) = matched_text(target.identifier) {
-            set_text(state, "text", &text);
-        }
+    if let Some(text) = matched_text(target.identifier) {
+        set_text(lua, "text", &text);
     }
 
     if !extended {
         return;
     }
 
-    unsafe {
-        if !target.parent.is_null() {
-            set_text(state, "parent_id", &c_text(target.parent));
-        }
+    if !target.parent.is_null() {
+        set_text(lua, "parent_id", &unsafe { c_text(target.parent) });
+    }
 
-        if target.node != 0 {
-            lua::lua_pushinteger(state, i64::from(target.node));
-            lua::set_field(state, -2, "node");
-        }
+    if target.node != 0 {
+        lua.push_integer(i64::from(target.node));
+        lua.set_field(-2, "node");
+    }
 
-        if target.checked >= 0 {
-            lua::lua_pushboolean(state, target.checked);
-            lua::set_field(state, -2, "checked");
-        }
+    if target.checked >= 0 {
+        lua.push_bool(target.checked != 0);
+        lua.set_field(-2, "checked");
+    }
 
-        if !target.label.is_null() {
-            set_text(state, "label", &c_text(target.label));
-        }
+    if !target.label.is_null() {
+        set_text(lua, "label", &unsafe { c_text(target.label) });
     }
 }
 
@@ -279,23 +287,20 @@ pub unsafe extern "C" fn astral_lua_patch_node(
                 break;
             }
 
-            let state = unsafe { (*plugin).state() };
-            let top = unsafe { lua::lua_gettop(state) };
-
-            unsafe {
-                lua::push_reference(state, reference);
-                push_patch_target(state, target, prefix_length, true);
-            }
+            let mut lua = plugin_lua(plugin);
+            let top = lua.top();
+            lua.push_reference(reference);
+            push_patch_target(&mut lua, target, prefix_length, true);
 
             if !host::call(plugin, 1, 1, "node patch") {
-                unsafe { lua::lua_settop(state, top) };
+                lua.set_top(top);
                 host::fail_and_stop(plugin);
                 break;
             }
 
-            if unsafe { lua::is_table(state, -1) } {
+            if lua.is_table(-1) {
                 let before = crate::host::conflicts::PatchOwners::snapshot(patch);
-                unsafe { read_node_patch(state, patch) };
+                lua.read_node_patch(patch);
                 owners.note(
                     &before,
                     patch,
@@ -304,49 +309,41 @@ pub unsafe extern "C" fn astral_lua_patch_node(
                 );
             }
 
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
         }
     }
 
     c_int::from(patch.fields != 0)
 }
 
-unsafe fn copy_field(state: *mut LuaState, field: &str, out: &mut [c_char]) {
-    unsafe { lua::get_field(state, -1, field) };
-
-    if unsafe { lua::lua_isstring(state, -1) } != 0 {
-        write_text(
-            out,
-            &String::from_utf8_lossy(unsafe { lua::to_bytes(state, -1) }.unwrap_or_default()),
-        );
+fn copy_field(lua: &mut Lua, field: &str, out: &mut [c_char]) {
+    if let Some(text) = field_text(lua, field) {
+        write_text(out, &text);
     }
-
-    unsafe { lua::pop(state, 1) };
 }
 
-unsafe fn field_text(state: *mut LuaState, field: &str) -> Option<String> {
-    unsafe { lua::get_field(state, -1, field) };
-
-    let value = if unsafe { lua::lua_isstring(state, -1) } != 0 {
-        Some(
-            String::from_utf8_lossy(unsafe { lua::to_bytes(state, -1) }.unwrap_or_default())
-                .into_owned(),
-        )
-    } else {
-        None
-    };
-
-    unsafe { lua::pop(state, 1) };
+fn field_text(lua: &mut Lua, field: &str) -> Option<String> {
+    lua.get_field(-1, field);
+    let value = lua.is_string(-1).then(|| lua.text(-1).unwrap_or_default());
+    lua.pop(1);
 
     value
 }
 
-unsafe fn field_flag(state: *mut LuaState, field: &str) -> bool {
-    unsafe { lua::get_field(state, -1, field) };
-    let flag = unsafe { lua::lua_toboolean(state, -1) } != 0;
-    unsafe { lua::pop(state, 1) };
+fn field_flag(lua: &mut Lua, field: &str) -> bool {
+    lua.get_field(-1, field);
+    let flag = lua.to_bool(-1);
+    lua.pop(1);
 
     flag
+}
+
+fn field_integer(lua: &mut Lua, field: &str) -> Option<u32> {
+    lua.get_field(-1, field);
+    let value = lua.is_integer(-1).then(|| lua.to_integer(-1) as u32);
+    lua.pop(1);
+
+    value
 }
 
 fn c_string_length(text: &[c_char]) -> usize {
@@ -355,119 +352,117 @@ fn c_string_length(text: &[c_char]) -> usize {
         .unwrap_or(text.len())
 }
 
-unsafe fn read_insert_style(state: *mut LuaState, node: &mut AstralInsertNode) {
-    unsafe {
-        if let Some(color) = patch_color(state, "color") {
-            node.color = color;
-            node.fields |= if node.kind == INSERT_IMAGE {
-                INSERT_TINT
-            } else {
-                INSERT_COLOR
-            };
-        } else if field_text(state, "color").as_deref() == Some("text") {
-            node.fields |= INSERT_FOLLOW_TEXT;
-        }
+fn read_insert_style(lua: &mut Lua, node: &mut AstralInsertNode) {
+    if let Some(color) = lua.node_color("color") {
+        node.color = color;
+        node.fields |= if node.kind == INSERT_IMAGE {
+            INSERT_TINT
+        } else {
+            INSERT_COLOR
+        };
+    } else if field_text(lua, "color").as_deref() == Some("text") {
+        node.fields |= INSERT_FOLLOW_TEXT;
+    }
 
-        if let Some(background) = patch_color(state, "background") {
-            node.background = background;
-            node.fields |= INSERT_BACKGROUND;
-        } else if field_text(state, "background").as_deref() == Some("surface") {
-            node.fields |= INSERT_FOLLOW_SURFACE;
-        }
+    if let Some(background) = lua.node_color("background") {
+        node.background = background;
+        node.fields |= INSERT_BACKGROUND;
+    } else if field_text(lua, "background").as_deref() == Some("surface") {
+        node.fields |= INSERT_FOLLOW_SURFACE;
+    }
 
-        if let Some(radius) = patch_number(state, "radius", 0.0, 64.0) {
-            node.radius = radius;
-            node.fields |= INSERT_RADIUS;
-        } else if field_text(state, "radius").as_deref() == Some("surface") {
-            node.fields |= INSERT_FOLLOW_SURFACE_RADIUS;
-        }
+    if let Some(radius) = lua.node_number("radius", 0.0, 64.0) {
+        node.radius = radius;
+        node.fields |= INSERT_RADIUS;
+    } else if field_text(lua, "radius").as_deref() == Some("surface") {
+        node.fields |= INSERT_FOLLOW_SURFACE_RADIUS;
+    }
 
-        if let Some(padding) = patch_quad(state, "padding") {
-            node.padding = padding;
-            node.fields |= INSERT_PADDING;
-        }
+    if let Some(padding) = lua.node_quad("padding") {
+        node.padding = padding;
+        node.fields |= INSERT_PADDING;
+    }
 
-        if let Some(margin) = patch_quad(state, "margin") {
-            node.margin = margin;
-            node.fields |= INSERT_MARGIN;
-        }
+    if let Some(margin) = lua.node_quad("margin") {
+        node.margin = margin;
+        node.fields |= INSERT_MARGIN;
+    }
 
-        if let Some(size) = patch_number(state, "size", 6.0, 48.0) {
-            node.font_size = size;
-            node.fields |= INSERT_FONT_SIZE;
-        }
+    if let Some(size) = lua.node_number("size", 6.0, 48.0) {
+        node.font_size = size;
+        node.fields |= INSERT_FONT_SIZE;
+    }
 
-        if let Some(width) = patch_number(state, "width", 0.0, 1000.0) {
-            node.width = width;
-            node.fields |= INSERT_WIDTH;
-        }
+    if let Some(width) = lua.node_number("width", 0.0, 1000.0) {
+        node.width = width;
+        node.fields |= INSERT_WIDTH;
+    }
 
-        if let Some(height) = patch_number(state, "height", 0.0, 1000.0) {
-            node.height = height;
-            node.fields |= INSERT_HEIGHT;
-        }
+    if let Some(height) = lua.node_number("height", 0.0, 1000.0) {
+        node.height = height;
+        node.fields |= INSERT_HEIGHT;
+    }
 
-        if field_flag(state, "row") {
-            node.fields |= INSERT_ROW;
-        }
+    if field_flag(lua, "row") {
+        node.fields |= INSERT_ROW;
+    }
 
-        if field_flag(state, "fill") {
-            node.fields |= INSERT_FILL;
-            node.fields &= !INSERT_WIDTH;
-        }
+    if field_flag(lua, "fill") {
+        node.fields |= INSERT_FILL;
+        node.fields &= !INSERT_WIDTH;
+    }
 
-        if field_flag(state, "fill_height") {
-            node.fields |= INSERT_FILL_HEIGHT;
-            node.fields &= !INSERT_HEIGHT;
-        }
+    if field_flag(lua, "fill_height") {
+        node.fields |= INSERT_FILL_HEIGHT;
+        node.fields &= !INSERT_HEIGHT;
+    }
 
-        if node.kind == INSERT_PLAYER && field_flag(state, "muted") {
-            node.fields |= INSERT_MUTED;
-        }
+    if node.kind == INSERT_PLAYER && field_flag(lua, "muted") {
+        node.fields |= INSERT_MUTED;
+    }
 
-        if node.kind == INSERT_IMAGE && field_flag(state, "cover") {
-            node.fields |= INSERT_COVER;
-        }
+    if node.kind == INSERT_IMAGE && field_flag(lua, "cover") {
+        node.fields |= INSERT_COVER;
+    }
 
-        if node.kind == INSERT_IMAGE && field_flag(state, "animated") {
-            node.fields |= INSERT_ANIMATED;
-        }
+    if node.kind == INSERT_IMAGE && field_flag(lua, "animated") {
+        node.fields |= INSERT_ANIMATED;
+    }
 
-        if field_flag(state, "absolute") {
-            node.fields |= INSERT_ABSOLUTE;
-        }
+    if field_flag(lua, "absolute") {
+        node.fields |= INSERT_ABSOLUTE;
+    }
 
-        if field_flag(state, "fixed") {
-            node.fields |= INSERT_FIXED;
-        }
+    if field_flag(lua, "fixed") {
+        node.fields |= INSERT_FIXED;
+    }
 
-        if let Some(justify) = field_text(state, "justify")
-            .as_deref()
-            .and_then(Justify::parse)
-        {
-            node.justify = justify;
-            node.fields |= INSERT_JUSTIFY;
-        }
+    if let Some(justify) = field_text(lua, "justify")
+        .as_deref()
+        .and_then(Justify::parse)
+    {
+        node.justify = justify;
+        node.fields |= INSERT_JUSTIFY;
+    }
 
-        if let Some(align) = field_text(state, "align").as_deref().and_then(Align::parse) {
-            node.align = align;
-            node.fields |= INSERT_ALIGN;
-        }
+    if let Some(align) = field_text(lua, "align").as_deref().and_then(Align::parse) {
+        node.align = align;
+        node.fields |= INSERT_ALIGN;
+    }
 
-        if field_flag(state, "bold") {
-            node.fields |= INSERT_BOLD;
-        }
+    if field_flag(lua, "bold") {
+        node.fields |= INSERT_BOLD;
+    }
 
-        if let Some(weight) = patch_number(state, "weight", 100.0, 900.0) {
-            node.font_weight = (weight / 100.0).round() * 100.0;
-            node.fields |= INSERT_BOLD;
-        }
+    if let Some(weight) = lua.node_number("weight", 100.0, 900.0) {
+        node.font_weight = (weight / 100.0).round() * 100.0;
+        node.fields |= INSERT_BOLD;
+    }
 
-        if let Some(period) = patch_number(state, "pulse", 200.0, 10_000.0) {
-            node.pulse_ms = period;
-            node.pulse_delay_ms = patch_number(state, "pulse_delay", 0.0, 10_000.0).unwrap_or(0.0);
-            node.fields |= INSERT_PULSE;
-        }
+    if let Some(period) = lua.node_number("pulse", 200.0, 10_000.0) {
+        node.pulse_ms = period;
+        node.pulse_delay_ms = lua.node_number("pulse_delay", 0.0, 10_000.0).unwrap_or(0.0);
+        node.fields |= INSERT_PULSE;
     }
 }
 
@@ -475,22 +470,21 @@ fn valid_native_kind(kind: &str) -> bool {
     (1..32).contains(&kind.len()) && kind.bytes().all(|byte| byte.is_ascii_alphabetic())
 }
 
-unsafe fn read_native(state: *mut LuaState, node: &mut AstralInsertNode) -> bool {
-    let Some(kind) = (unsafe { field_text(state, "kind") }).filter(|kind| valid_native_kind(kind))
-    else {
+fn read_native(lua: &mut Lua, node: &mut AstralInsertNode) -> bool {
+    let Some(kind) = field_text(lua, "kind").filter(|kind| valid_native_kind(kind)) else {
         return false;
     };
 
     write_text(&mut node.native_kind, &kind);
-    unsafe { lua::get_field(state, -1, "props") };
+    lua.get_field(-1, "props");
 
-    let props = if unsafe { lua::is_table(state, -1) } {
-        unsafe { crate::json::to_json(state, -1, 0) }
+    let props = if lua.is_table(-1) {
+        lua.to_json(-1, 0)
     } else {
         None
     };
 
-    unsafe { lua::lua_settop(state, -2) };
+    lua.set_top(-2);
 
     if let Some(props) = props
         .filter(serde_json::Value::is_object)
@@ -520,11 +514,11 @@ struct InsertGroup {
 
 const MAX_GROUP_NAME: usize = 32;
 
-unsafe fn read_group(state: *mut LuaState, member: usize) -> Option<InsertGroup> {
-    let name = unsafe { field_text(state, "group") }
-        .filter(|name| !name.is_empty() && name.len() <= MAX_GROUP_NAME)?;
-    let style = unsafe { read_group_view(state, "group_style") };
-    let frame = unsafe { read_group_view(state, "group_frame") };
+fn read_group(lua: &mut Lua, member: usize) -> Option<InsertGroup> {
+    let name =
+        field_text(lua, "group").filter(|name| !name.is_empty() && name.len() <= MAX_GROUP_NAME)?;
+    let style = read_group_view(lua, "group_style");
+    let frame = read_group_view(lua, "group_frame");
 
     Some(InsertGroup {
         name,
@@ -534,15 +528,17 @@ unsafe fn read_group(state: *mut LuaState, member: usize) -> Option<InsertGroup>
     })
 }
 
-unsafe fn read_group_view(state: *mut LuaState, field: &str) -> Option<AstralInsertNode> {
-    unsafe { lua::get_field(state, -1, field) };
-    let view = unsafe { lua::is_table(state, -1) }.then(|| {
+fn read_group_view(lua: &mut Lua, field: &str) -> Option<AstralInsertNode> {
+    lua.get_field(-1, field);
+
+    let view = lua.is_table(-1).then(|| {
         let mut view = AstralInsertNode::empty();
         view.kind = INSERT_VIEW;
-        unsafe { read_insert_style(state, &mut view) };
+        read_insert_style(lua, &mut view);
         view
     });
-    unsafe { lua::pop(state, 1) };
+
+    lua.pop(1);
 
     view
 }
@@ -632,22 +628,22 @@ fn wrap_groups(
     count
 }
 
-unsafe fn read_insert_node(
-    state: *mut LuaState,
+fn read_insert_node(
+    lua: &mut Lua,
     context: &InsertContext,
     nodes: &mut [AstralInsertNode],
     count: &mut usize,
     parent: c_int,
     parent_absolute: bool,
 ) {
-    if !unsafe { lua::is_table(state, -1) } || *count >= nodes.len() {
+    if !lua.is_table(-1) || *count >= nodes.len() {
         return;
     }
 
     let node = &mut nodes[*count];
-    unsafe { core::ptr::write_bytes(node as *mut AstralInsertNode, 0, 1) };
+    *node = AstralInsertNode::empty();
 
-    node.kind = match unsafe { field_text(state, "type") }
+    node.kind = match field_text(lua, "type")
         .as_deref()
         .and_then(InsertNodeType::parse)
     {
@@ -662,11 +658,10 @@ unsafe fn read_insert_node(
     };
 
     node.parent = parent;
-    unsafe { copy_field(state, "text", &mut node.text) };
-    unsafe { copy_field(state, "label", &mut node.label) };
+    copy_field(lua, "text", &mut node.text);
+    copy_field(lua, "label", &mut node.label);
 
-    if let Some(icon) =
-        unsafe { field_text(state, "icon") }.filter(|icon| !icon.is_empty() && icon.len() < 256)
+    if let Some(icon) = field_text(lua, "icon").filter(|icon| !icon.is_empty() && icon.len() < 256)
         && let Some(uri) =
             plugin_icon_uri(context.plugin, &icon).filter(|uri| uri.len() < node.uri.len())
     {
@@ -674,26 +669,27 @@ unsafe fn read_insert_node(
     }
 
     if (node.kind == INSERT_PLAYER || node.kind == INSERT_LOTTIE)
-        && let Some(video) = unsafe { field_text(state, "uri") }.filter(|video| {
+        && let Some(video) = field_text(lua, "uri").filter(|video| {
             video.len() < 256 && (video.starts_with("content://") || video.starts_with("https://"))
         })
     {
         write_text(&mut node.uri, &video);
     }
 
-    if node.kind == INSERT_NATIVE && !unsafe { read_native(state, node) } {
+    if node.kind == INSERT_NATIVE && !read_native(lua, node) {
         node.kind = INSERT_VIEW;
     }
 
     if node.kind == INSERT_SLIDER {
-        node.value = unsafe { patch_number(state, "value", 0.0, 1.0) }.unwrap_or(0.0);
-        node.steps = unsafe { patch_number(state, "steps", 1.0, 1000.0) }
+        node.value = lua.node_number("value", 0.0, 1.0).unwrap_or(0.0);
+        node.steps = lua
+            .node_number("steps", 1.0, 1000.0)
             .map_or(0, |steps| steps.round() as i32);
     }
 
-    unsafe { read_insert_style(state, node) };
+    read_insert_style(lua, node);
     let grouped = parent < 0
-        && match unsafe { read_group(state, *count) } {
+        && match read_group(lua, *count) {
             Some(group) => {
                 context.groups.borrow_mut().push(group);
                 true
@@ -702,8 +698,8 @@ unsafe fn read_insert_node(
         };
     let absolute = parent_absolute || grouped || node.fields & INSERT_ABSOLUTE != 0;
 
-    if let Some(action) = unsafe { field_text(state, "action") }
-        .filter(|action| !action.is_empty() && action.len() < 32)
+    if let Some(action) =
+        field_text(lua, "action").filter(|action| !action.is_empty() && action.len() < 32)
         && context.press != NOREF
     {
         let prefix = if node.kind == INSERT_SLIDER {
@@ -726,21 +722,21 @@ unsafe fn read_insert_node(
 
     let index = *count as c_int;
     *count += 1;
-    unsafe { lua::get_field(state, -1, "children") };
+    lua.get_field(-1, "children");
 
-    if unsafe { lua::is_table(state, -1) } {
-        let children = unsafe { lua::luaL_len(state, -1) };
+    if lua.is_table(-1) {
+        let children = lua.len(-1);
         let mut child = 1;
 
         while child <= children && *count < nodes.len() {
-            unsafe { lua::lua_rawgeti(state, -1, child) };
-            unsafe { read_insert_node(state, context, nodes, count, index, absolute) };
-            unsafe { lua::pop(state, 1) };
+            lua.raw_get_index(-1, child);
+            read_insert_node(lua, context, nodes, count, index, absolute);
+            lua.pop(1);
             child += 1;
         }
     }
 
-    unsafe { lua::pop(state, 1) };
+    lua.pop(1);
 }
 
 #[unsafe(export_name = "AstralLuaInsertNodes")]
@@ -792,16 +788,13 @@ pub unsafe extern "C" fn astral_lua_insert_nodes(
                 break;
             }
 
-            let state = unsafe { (*plugin).state() };
-            let top = unsafe { lua::lua_gettop(state) };
-
-            unsafe {
-                lua::push_reference(state, build);
-                push_patch_target(state, target, prefix_length, true);
-            }
+            let mut lua = plugin_lua(plugin);
+            let top = lua.top();
+            lua.push_reference(build);
+            push_patch_target(&mut lua, target, prefix_length, true);
 
             if !host::call(plugin, 1, 1, "node insert") {
-                unsafe { lua::lua_settop(state, top) };
+                lua.set_top(top);
                 host::fail_and_stop(plugin);
                 break;
             }
@@ -811,8 +804,8 @@ pub unsafe extern "C" fn astral_lua_insert_nodes(
                 .unwrap_or_default()
                 .to_owned();
 
-            if unsafe { lua::is_table(state, -1) } {
-                if unsafe { field_text(state, "position") }
+            if lua.is_table(-1) {
+                if field_text(&mut lua, "position")
                     .as_deref()
                     .and_then(InsertPosition::parse)
                     == Some(InsertPosition::Start)
@@ -820,9 +813,9 @@ pub unsafe extern "C" fn astral_lua_insert_nodes(
                     unsafe { *at_start = 1 };
                 }
 
-                unsafe { lua::get_field(state, -1, "type") };
-                let single = unsafe { lua::lua_type(state, -1) } != lua::TNIL;
-                unsafe { lua::pop(state, 1) };
+                lua.get_field(-1, "type");
+                let single = lua.kind(-1) != TNIL;
+                lua.pop(1);
 
                 let context = InsertContext {
                     plugin: unsafe { &*plugin },
@@ -833,21 +826,21 @@ pub unsafe extern "C" fn astral_lua_insert_nodes(
                 };
 
                 if single {
-                    unsafe { read_insert_node(state, &context, nodes, &mut count, -1, false) };
+                    read_insert_node(&mut lua, &context, nodes, &mut count, -1, false);
                 } else {
-                    let items = unsafe { lua::luaL_len(state, -1) };
+                    let items = lua.len(-1);
                     let mut item = 1;
 
                     while item <= items && count < nodes.len() {
-                        unsafe { lua::lua_rawgeti(state, -1, item) };
-                        unsafe { read_insert_node(state, &context, nodes, &mut count, -1, false) };
-                        unsafe { lua::pop(state, 1) };
+                        lua.raw_get_index(-1, item);
+                        read_insert_node(&mut lua, &context, nodes, &mut count, -1, false);
+                        lua.pop(1);
                         item += 1;
                     }
                 }
             }
 
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
         }
     }
 
@@ -889,25 +882,23 @@ fn tap_actions(tree: &mut Value, identifier: u64, key: &str) {
     }
 }
 
-unsafe fn push_code_target(
-    state: *mut LuaState,
+fn push_code_target(
+    lua: &mut Lua,
     key: &str,
     message: &str,
     channel: &str,
     index: i64,
     code: &str,
 ) {
-    unsafe {
-        lua::lua_createtable(state, 0, 7);
-        set_text(state, "id", &format!("{CODE_PREFIX}{key}"));
-        set_text(state, "key", key);
-        set_text(state, "type", "code");
-        set_text(state, "message_id", message);
-        set_optional(state, "channel_id", channel);
-        lua::lua_pushinteger(state, index);
-        lua::set_field(state, -2, "index");
-        set_text(state, "code", code);
-    }
+    lua.create_table(0, 7);
+    set_text(lua, "id", &format!("{CODE_PREFIX}{key}"));
+    set_text(lua, "key", key);
+    set_text(lua, "type", "code");
+    set_text(lua, "message_id", message);
+    set_optional(lua, "channel_id", channel);
+    lua.push_integer(index);
+    lua.set_field(-2, "index");
+    set_text(lua, "code", code);
 }
 
 #[unsafe(export_name = "AstralLuaCodeBlock")]
@@ -945,34 +936,32 @@ pub unsafe extern "C" fn astral_lua_code_block(
             .collect();
 
         for (identifier, build) in inserts {
-            let state = unsafe { (*plugin).state() };
-            let top = unsafe { lua::lua_gettop(state) };
-
-            unsafe {
-                lua::push_reference(state, build);
-                push_code_target(
-                    state,
-                    &key,
-                    &message,
-                    &channel,
-                    i64::from(context.index),
-                    &code,
-                );
-            }
+            let mut lua = plugin_lua(plugin);
+            let top = lua.top();
+            lua.push_reference(build);
+            push_code_target(
+                &mut lua,
+                &key,
+                &message,
+                &channel,
+                i64::from(context.index),
+                &code,
+            );
 
             if !host::call(plugin, 1, 1, "code block insert") {
-                unsafe { lua::lua_settop(state, top) };
+                lua.set_top(top);
                 host::fail_and_stop(plugin);
                 return 0;
             }
 
-            let built = if unsafe { lua::is_table(state, -1) } {
-                unsafe { to_json(state, -1, 0) }.filter(|tree| tree.is_object() || tree.is_array())
+            let built = if lua.is_table(-1) {
+                lua.to_json(-1, 0)
+                    .filter(|tree| tree.is_object() || tree.is_array())
             } else {
                 None
             };
 
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
             let Some(mut tree) = built else { continue };
             tap_actions(&mut tree, identifier, &key);
             let codes = &mut host::host().code_block_code;
@@ -1029,50 +1018,47 @@ pub unsafe extern "C" fn astral_lua_message_background(
         let decorators = unsafe { &*plugin }.message_background_decorators.clone();
 
         for reference in decorators {
-            let state = unsafe { (*plugin).state() };
-            let top = unsafe { lua::lua_gettop(state) };
-
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::lua_createtable(state, 0, 3);
-                set_optional(state, "message_id", &message);
-                set_optional(state, "author_id", &user);
-                set_optional(state, "channel_id", &channel);
-            }
+            let mut lua = plugin_lua(plugin);
+            let top = lua.top();
+            lua.push_reference(reference);
+            lua.create_table(0, 3);
+            set_optional(&mut lua, "message_id", &message);
+            set_optional(&mut lua, "author_id", &user);
+            set_optional(&mut lua, "channel_id", &channel);
 
             if !host::call(plugin, 1, 1, "message background") {
-                unsafe { lua::lua_settop(state, top) };
+                lua.set_top(top);
                 host::fail_and_stop(plugin);
                 break;
             }
 
             let mut found = false;
 
-            if unsafe { lua::is_table(state, -1) } {
-                let color = unsafe { patch_color(state, "color") };
-                unsafe { lua::get_field(state, -1, "radius") };
+            if lua.is_table(-1) {
+                let color = lua.node_color("color");
+                lua.get_field(-1, "radius");
 
-                let radius = if unsafe { lua::lua_isnumber(state, -1) } != 0 {
-                    unsafe { lua::to_number(state, -1) }
+                let radius = if lua.is_number(-1) {
+                    lua.to_number(-1)
                 } else {
                     -1.0
                 };
 
-                unsafe { lua::pop(state, 1) };
-                let bubble = unsafe { field_flag(state, "bubble") };
-                let name_inside = unsafe { field_text(state, "name") }
+                lua.pop(1);
+                let bubble = field_flag(&mut lua, "bubble");
+                let name_inside = field_text(&mut lua, "name")
                     .as_deref()
                     .and_then(NamePlacement::parse)
                     == Some(NamePlacement::Inside);
-                let time = unsafe { field_text(state, "time") }
+                let time = field_text(&mut lua, "time")
                     .as_deref()
                     .and_then(TimePlacement::parse)
                     .unwrap_or_default();
-                let reply = unsafe { field_text(state, "reply") }
+                let reply = field_text(&mut lua, "reply")
                     .as_deref()
                     .and_then(ReplyPlacement::parse)
                     .unwrap_or_default();
-                let grouping = unsafe { field_text(state, "grouping") }
+                let grouping = field_text(&mut lua, "grouping")
                     .as_deref()
                     .and_then(BubbleGrouping::parse)
                     .unwrap_or_default();
@@ -1088,16 +1074,14 @@ pub unsafe extern "C" fn astral_lua_message_background(
                     style.name_inside = c_int::from(name_inside);
                     style.time = time;
                     style.grouping = grouping;
-                    style.padding_x =
-                        unsafe { patch_number(state, "padding_x", 0.0, 32.0) }.unwrap_or(0.0);
-                    style.padding_y =
-                        unsafe { patch_number(state, "padding_y", 0.0, 32.0) }.unwrap_or(0.0);
-                    style.surface = unsafe { bubble_surface(state) };
+                    style.padding_x = lua.node_number("padding_x", 0.0, 32.0).unwrap_or(0.0);
+                    style.padding_y = lua.node_number("padding_y", 0.0, 32.0).unwrap_or(0.0);
+                    style.surface = bubble_surface(&mut lua);
                     found = true;
                 }
             }
 
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
 
             if found {
                 return 1;
@@ -1112,27 +1096,25 @@ pub unsafe extern "C" fn astral_lua_message_background(
     0
 }
 
-unsafe fn bubble_surface(state: *mut LuaState) -> BubbleSurface {
-    let media_corners = match unsafe { field_text(state, "media_corners") }.as_deref() {
+fn bubble_surface(lua: &mut Lua) -> BubbleSurface {
+    let media_corners = match field_text(lua, "media_corners").as_deref() {
         Some("concentric") => MEDIA_CORNERS_CONCENTRIC,
         Some("flush") => MEDIA_CORNERS_FLUSH,
         Some("reround") => MEDIA_CORNERS_REROUND,
         _ => MEDIA_CORNERS_UNCHANGED,
     };
 
-    let border_width = unsafe { patch_number(state, "border_width", 0.0, 8.0) }.unwrap_or(0.0);
+    let border_width = lua.node_number("border_width", 0.0, 8.0).unwrap_or(0.0);
 
     BubbleSurface {
-        blur: unsafe { patch_number(state, "blur", 0.0, 64.0) }.unwrap_or(0.0),
-        circular: c_int::from(
-            unsafe { field_text(state, "corner_curve") }.as_deref() == Some("circular"),
-        ),
+        blur: lua.node_number("blur", 0.0, 64.0).unwrap_or(0.0),
+        circular: c_int::from(field_text(lua, "corner_curve").as_deref() == Some("circular")),
         media_corners,
-        round_outer: c_int::from(unsafe { field_flag(state, "round_outer") }),
-        group_spacing: unsafe { patch_number(state, "group_spacing", 0.0, 32.0) }.unwrap_or(-1.0),
-        group_gap: unsafe { patch_number(state, "group_gap", 0.0, 64.0) }.unwrap_or(-1.0),
-        roomy: c_int::from(unsafe { field_flag(state, "roomy") }),
-        border_color: unsafe { patch_color(state, "border_color") }.unwrap_or(0),
+        round_outer: c_int::from(field_flag(lua, "round_outer")),
+        group_spacing: lua.node_number("group_spacing", 0.0, 32.0).unwrap_or(-1.0),
+        group_gap: lua.node_number("group_gap", 0.0, 64.0).unwrap_or(-1.0),
+        roomy: c_int::from(field_flag(lua, "roomy")),
+        border_color: lua.node_color("border_color").unwrap_or(0),
         border_width,
     }
 }
@@ -1334,10 +1316,10 @@ struct TagPress<'a> {
 
 const TAG_PRESS_PREFIX: &str = "astral.tag.";
 
-unsafe fn write_tag_action(state: *mut LuaState, tag: &mut AstralTag, pressed: Option<&TagPress>) {
+fn write_tag_action(lua: &mut Lua, tag: &mut AstralTag, pressed: Option<&TagPress>) {
     let Some(pressed) = pressed else { return };
 
-    let Some(action) = (unsafe { field_text(state, "action") }) else {
+    let Some(action) = field_text(lua, "action") else {
         return;
     };
 
@@ -1383,135 +1365,107 @@ pub fn press_decoration(identifier: &str) -> bool {
 
         let channel = snowflake(crate::wire::ids::astral_wire_current_channel());
         let guild = guild_of(&channel);
-        let state = unsafe { (*plugin).state() };
-        let top = unsafe { lua::lua_gettop(state) };
+        let mut lua = plugin_lua(plugin);
+        let top = lua.top();
+        lua.push_reference(press);
+        lua.create_table(0, 4);
+        set_text(&mut lua, "message_id", message);
+        set_optional(&mut lua, "user_id", user);
+        set_optional(&mut lua, "channel_id", &channel);
 
-        unsafe {
-            lua::push_reference(state, press);
-            lua::lua_createtable(state, 0, 4);
-            set_text(state, "message_id", message);
-            set_optional(state, "user_id", user);
-            set_optional(state, "channel_id", &channel);
-
-            if let Some(guild) = &guild {
-                set_text(state, "guild_id", guild);
-            }
-
-            lua::push_str(state, action);
+        if let Some(guild) = &guild {
+            set_text(&mut lua, "guild_id", guild);
         }
 
+        lua.push_str(action);
+
         if !host::call(plugin, 2, 0, "decoration press") {
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
             host::fail_and_stop(plugin);
             return true;
         }
 
-        unsafe { lua::lua_settop(state, top) };
+        lua.set_top(top);
         return true;
     }
 
     false
 }
 
-unsafe fn collect_tags(
-    state: *mut LuaState,
+fn collect_tags(
+    lua: &mut Lua,
     plugin: &Plugin,
     tags: &mut [AstralTag],
     count: &mut usize,
     pressed: Option<&TagPress>,
 ) {
-    if !unsafe { lua::is_table(state, -1) } {
-        unsafe { lua::pop(state, 1) };
+    if !lua.is_table(-1) {
+        lua.pop(1);
         return;
     }
 
-    let length = unsafe { lua::luaL_len(state, -1) };
+    let length = lua.len(-1);
     let mut index = 1;
 
     while index <= length && *count < tags.len() {
-        unsafe { lua::lua_rawgeti(state, -1, index) };
+        lua.raw_get_index(-1, index);
         index += 1;
 
-        if unsafe { lua::is_table(state, -1) } {
-            let icon = unsafe { field_text(state, "icon") }
-                .and_then(|icon| plugin_icon_uri(plugin, &icon));
+        if lua.is_table(-1) {
+            let icon = field_text(lua, "icon").and_then(|icon| plugin_icon_uri(plugin, &icon));
 
             if let Some(icon) = icon {
                 let tag = &mut tags[*count];
                 *count += 1;
-                unsafe { core::ptr::write_bytes(tag as *mut AstralTag, 0, 1) };
+                *tag = AstralTag::zeroed();
                 tag.shape = TAG_ICON;
                 write_text(&mut tag.icon, &icon);
-                unsafe { lua::get_field(state, -1, "tint") };
 
-                if unsafe { lua::lua_isinteger(state, -1) } != 0 {
-                    tag.tint = unsafe { lua::to_integer(state, -1) } as u32;
+                if let Some(tint) = field_integer(lua, "tint") {
+                    tag.tint = tint;
                 }
 
-                unsafe { lua::pop(state, 1) };
-
-                if let Some(text) = unsafe { field_text(state, "text") } {
+                if let Some(text) = field_text(lua, "text") {
                     write_text(&mut tag.text, &text);
                 }
 
-                tag.trailing = u32::from(unsafe { field_flag(state, "trailing") });
-                unsafe { write_tag_action(state, tag, pressed) };
-                unsafe { lua::pop(state, 1) };
+                tag.trailing = u32::from(field_flag(lua, "trailing"));
+                write_tag_action(lua, tag, pressed);
+                lua.pop(1);
                 continue;
             }
 
-            let text = unsafe { field_text(state, "text") }.filter(|text| !text.is_empty());
+            let text = field_text(lua, "text").filter(|text| !text.is_empty());
 
             if let Some(text) = text {
                 let tag = &mut tags[*count];
                 *count += 1;
-                unsafe { core::ptr::write_bytes(tag as *mut AstralTag, 0, 1) };
+                *tag = AstralTag::zeroed();
                 write_text(&mut tag.text, &text);
+                tag.background = field_integer(lua, "color").unwrap_or(0xFF58_65F2);
+                tag.foreground = field_integer(lua, "text_color").unwrap_or(0xFFFF_FFFF);
+                lua.get_field(-1, "colors");
 
-                unsafe {
-                    lua::get_field(state, -1, "color");
+                if lua.is_table(-1) {
+                    for stop in 1..=3 {
+                        lua.raw_get_index(-1, stop);
 
-                    tag.background = if lua::lua_isinteger(state, -1) != 0 {
-                        lua::to_integer(state, -1) as u32
-                    } else {
-                        0xFF58_65F2
-                    };
-
-                    lua::pop(state, 1);
-                    lua::get_field(state, -1, "text_color");
-
-                    tag.foreground = if lua::lua_isinteger(state, -1) != 0 {
-                        lua::to_integer(state, -1) as u32
-                    } else {
-                        0xFFFF_FFFF
-                    };
-
-                    lua::pop(state, 1);
-                    lua::get_field(state, -1, "colors");
-
-                    if lua::is_table(state, -1) {
-                        for stop in 1..=3 {
-                            lua::lua_rawgeti(state, -1, stop);
-
-                            if lua::lua_isinteger(state, -1) != 0 {
-                                tag.gradient[tag.gradient_count as usize] =
-                                    lua::to_integer(state, -1) as u32;
-                                tag.gradient_count += 1;
-                            }
-
-                            lua::pop(state, 1);
+                        if lua.is_integer(-1) {
+                            tag.gradient[tag.gradient_count as usize] = lua.to_integer(-1) as u32;
+                            tag.gradient_count += 1;
                         }
-                    }
 
-                    lua::pop(state, 1);
+                        lua.pop(1);
+                    }
                 }
 
-                unsafe { write_tag_action(state, tag, pressed) };
-                tag.sheen = u32::from(unsafe { field_flag(state, "sheen") });
-                tag.joins_badge = u32::from(unsafe { field_flag(state, "joins_badge") });
-                tag.trailing = u32::from(unsafe { field_flag(state, "trailing") });
+                lua.pop(1);
+                write_tag_action(lua, tag, pressed);
+                tag.sheen = u32::from(field_flag(lua, "sheen"));
+                tag.joins_badge = u32::from(field_flag(lua, "joins_badge"));
+                tag.trailing = u32::from(field_flag(lua, "trailing"));
 
-                tag.shape = match unsafe { field_text(state, "shape") }.as_deref() {
+                tag.shape = match field_text(lua, "shape").as_deref() {
                     Some("op") => TAG_ORIGINAL_POSTER,
                     Some("text") => TAG_TEXT,
                     Some("bars") => TAG_BARS,
@@ -1520,10 +1474,10 @@ unsafe fn collect_tags(
             }
         }
 
-        unsafe { lua::pop(state, 1) };
+        lua.pop(1);
     }
 
-    unsafe { lua::pop(state, 1) };
+    lua.pop(1);
 }
 
 fn decorate_with_lua(context: &AstralDecorationContext, tags: &mut [AstralTag]) -> usize {
@@ -1555,18 +1509,15 @@ fn decorate_with_lua(context: &AstralDecorationContext, tags: &mut [AstralTag]) 
                 break;
             }
 
-            let state = unsafe { (*plugin).state() };
+            let mut lua = plugin_lua(plugin);
+            lua.push_reference(reference);
+            lua.create_table(0, 4);
+            set_text(&mut lua, "message_id", &message);
+            set_optional(&mut lua, "user_id", &user);
+            set_optional(&mut lua, "channel_id", &channel);
 
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::lua_createtable(state, 0, 4);
-                set_text(state, "message_id", &message);
-                set_optional(state, "user_id", &user);
-                set_optional(state, "channel_id", &channel);
-
-                if let Some(guild) = &guild {
-                    set_text(state, "guild_id", guild);
-                }
+            if let Some(guild) = &guild {
+                set_text(&mut lua, "guild_id", guild);
             }
 
             if host::call(plugin, 1, 1, "decorate") {
@@ -1575,7 +1526,13 @@ fn decorate_with_lua(context: &AstralDecorationContext, tags: &mut [AstralTag]) 
                     message: &message,
                     user: &user,
                 });
-                unsafe { collect_tags(state, &*plugin, tags, &mut count, pressed.as_ref()) };
+                collect_tags(
+                    &mut lua,
+                    unsafe { &*plugin },
+                    tags,
+                    &mut count,
+                    pressed.as_ref(),
+                );
             }
 
             if unsafe { (*plugin).failed } {
@@ -1767,22 +1724,19 @@ fn press_inserted_node_with(identifier: &str, value: Option<f64>) -> bool {
             };
 
             let channel = snowflake(crate::wire::ids::astral_wire_current_channel());
-            let state = unsafe { (*plugin).state() };
-            let top = unsafe { lua::lua_gettop(state) };
-
-            unsafe {
-                lua::push_reference(state, press);
-                push_code_target(state, key, &message, &channel, index, &code);
-                lua::push_str(state, action);
-            }
+            let mut lua = plugin_lua(plugin);
+            let top = lua.top();
+            lua.push_reference(press);
+            push_code_target(&mut lua, key, &message, &channel, index, &code);
+            lua.push_str(action);
 
             if !host::call(plugin, 2, 0, "code block press") {
-                unsafe { lua::lua_settop(state, top) };
+                lua.set_top(top);
                 host::fail_and_stop(plugin);
                 return true;
             }
 
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
             return true;
         }
 
@@ -1803,26 +1757,23 @@ fn press_inserted_node_with(identifier: &str, value: Option<f64>) -> bool {
             label: core::ptr::null(),
         };
 
-        let state = unsafe { (*plugin).state() };
-        let top = unsafe { lua::lua_gettop(state) };
+        let mut lua = plugin_lua(plugin);
+        let top = lua.top();
+        lua.push_reference(press);
+        push_patch_target(&mut lua, &target, prefix.len(), true);
+        lua.push_str(action);
 
-        unsafe {
-            lua::push_reference(state, press);
-            push_patch_target(state, &target, prefix.len(), true);
-            lua::push_str(state, action);
-
-            if let Some(value) = value {
-                lua::lua_pushnumber(state, value);
-            }
+        if let Some(value) = value {
+            lua.push_number(value);
         }
 
         if !host::call(plugin, 2 + c_int::from(value.is_some()), 0, "insert press") {
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
             host::fail_and_stop(plugin);
             return true;
         }
 
-        unsafe { lua::lua_settop(state, top) };
+        lua.set_top(top);
         return true;
     }
 
@@ -1861,15 +1812,12 @@ fn channel_sheet_target(title: &str) -> Option<(String, Option<String>)> {
     Some((channel, guild))
 }
 
-unsafe fn push_popover(state: *mut LuaState) {
+fn push_popover(lua: &mut Lua) {
     let host = host::host();
-
-    unsafe {
-        lua::lua_createtable(state, 0, 3);
-        set_text(state, "title", &host.popover_title);
-        set_optional(state, "guild_id", &host.popover_guild);
-        set_optional(state, "channel_id", &host.popover_channel);
-    }
+    lua.create_table(0, 3);
+    set_text(lua, "title", &host.popover_title);
+    set_optional(lua, "guild_id", &host.popover_guild);
+    set_optional(lua, "channel_id", &host.popover_channel);
 }
 
 fn popover_action_shows(plugin: *mut Plugin, when: c_int) -> bool {
@@ -1877,21 +1825,18 @@ fn popover_action_shows(plugin: *mut Plugin, when: c_int) -> bool {
         return true;
     }
 
-    let state = unsafe { (*plugin).state() };
-    let top = unsafe { lua::lua_gettop(state) };
-
-    unsafe {
-        lua::push_reference(state, when);
-        push_popover(state);
-    }
+    let mut lua = plugin_lua(plugin);
+    let top = lua.top();
+    lua.push_reference(when);
+    push_popover(&mut lua);
 
     if !host::call(plugin, 1, 1, "menu.action when") {
-        unsafe { lua::lua_settop(state, top) };
+        lua.set_top(top);
         return false;
     }
 
-    let shows = unsafe { lua::lua_toboolean(state, -1) } != 0;
-    unsafe { lua::lua_settop(state, top) };
+    let shows = lua.to_bool(-1);
+    lua.set_top(top);
 
     shows
 }
@@ -1974,12 +1919,9 @@ fn press_menu_action(action: u64) -> bool {
         return false;
     };
 
-    let state = unsafe { (*owner).state() };
-
-    unsafe {
-        lua::push_reference(state, reference);
-        push_popover(state);
-    }
+    let mut lua = plugin_lua(owner);
+    lua.push_reference(reference);
+    push_popover(&mut lua);
 
     host::call_or_stop(owner, 1, 0, "menu.action");
 
@@ -2052,18 +1994,15 @@ pub fn press_message_action(identifier: &str) -> bool {
                 .map(str::to_owned)
         })
         .unwrap_or_default();
-    let state = unsafe { (*owner).state() };
+    let mut lua = plugin_lua(owner);
+    lua.push_reference(reference);
+    lua.create_table(0, 4);
+    set_text(&mut lua, "message_id", &message);
+    set_text(&mut lua, "channel_id", &channel);
+    set_optional(&mut lua, "user_id", &user);
 
-    unsafe {
-        lua::push_reference(state, reference);
-        lua::lua_createtable(state, 0, 4);
-        set_text(state, "message_id", &message);
-        set_text(state, "channel_id", &channel);
-        set_optional(state, "user_id", &user);
-
-        if let Some(guild) = &guild {
-            set_text(state, "guild_id", guild);
-        }
+    if let Some(guild) = &guild {
+        set_text(&mut lua, "guild_id", guild);
     }
 
     host::call_or_stop(owner, 1, 0, "message.action");
@@ -2091,30 +2030,24 @@ fn action_shows(plugin: *mut Plugin, when: c_int) -> Option<Option<String>> {
     };
 
     let channel = channel.filter(|channel| !channel.is_empty())?;
-    let state = unsafe { (*plugin).state() };
-    let top = unsafe { lua::lua_gettop(state) };
-
-    unsafe {
-        lua::push_reference(state, when);
-        lua::lua_createtable(state, 0, 2);
-        set_text(state, "message_id", &message);
-        set_text(state, "channel_id", &channel);
-    }
+    let mut lua = plugin_lua(plugin);
+    let top = lua.top();
+    lua.push_reference(when);
+    lua.create_table(0, 2);
+    set_text(&mut lua, "message_id", &message);
+    set_text(&mut lua, "channel_id", &channel);
 
     if !host::call(plugin, 1, 1, "message.action when") {
-        unsafe { lua::lua_settop(state, top) };
+        lua.set_top(top);
         return None;
     }
 
-    let label = (unsafe { lua::lua_type(state, -1) } == lua::TSTRING)
-        .then(|| {
-            unsafe { lua::to_bytes(state, -1) }
-                .map(|text| String::from_utf8_lossy(text).into_owned())
-        })
+    let label = (lua.kind(-1) == TSTRING)
+        .then(|| lua.text(-1))
         .flatten()
         .filter(|label| !label.is_empty());
-    let shows = label.is_some() || unsafe { lua::lua_toboolean(state, -1) } != 0;
-    unsafe { lua::lua_settop(state, top) };
+    let shows = label.is_some() || lua.to_bool(-1);
+    lua.set_top(top);
 
     shows.then_some(label)
 }
