@@ -4,7 +4,7 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::Value;
 
-use crate::flags::{Flags, environment};
+use astral_tools_support::flags::{Flags, environment};
 
 const USER: &str = "mobile";
 const PASSWORD: &str = "alpine";

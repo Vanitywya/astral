@@ -23,6 +23,7 @@ name = "astral-dev"
 path = "cli/author_main.rs"
 
 [dependencies]
+astral-devices = { path = "crates/astral-devices" }
 astral-release = { path = "crates/astral-release" }
 astral-packaging = { path = "crates/astral-packaging" }
 astral-tools-support = { path = "crates/astral-tools-support" }
@@ -39,7 +40,6 @@ sha1 = "0.10"
 sha2 = "0.10"
 toml = "0.8"
 ttf-parser = "0.25"
-adb_client = { version = "4.0.1", default-features = false }
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 ureq = { version = "2", default-features = false, features = ["tls"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }

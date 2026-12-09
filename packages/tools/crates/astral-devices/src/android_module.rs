@@ -5,9 +5,9 @@ use sha2::{Digest, Sha256};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
-use crate::files;
-use crate::flags::environment;
-use crate::repo::{self, strings};
+use astral_tools_support::files;
+use astral_tools_support::flags::environment;
+use astral_tools_support::repo::{self, strings};
 
 const PACKAGE: &str = "app.astral.android";
 const MIN_SDK: &str = "28";
@@ -397,12 +397,15 @@ impl Package {
 }
 
 fn sign(unsigned: &Path, signed: &Path) -> Result<(), String> {
-    let bytes = crate::zip_align::align(
+    let bytes = astral_packaging::zip_align::align(
         &std::fs::read(unsigned).map_err(|error| format!("{}: {error}", unsigned.display()))?,
     )?;
-    let key = crate::apk_signing::debug_key()?;
-    std::fs::write(signed, crate::apk_signing::sign_v2(&bytes, &key)?)
-        .map_err(|error| format!("{}: {error}", signed.display()))
+    let key = astral_packaging::apk_signing::debug_key()?;
+    std::fs::write(
+        signed,
+        astral_packaging::apk_signing::sign_v2(&bytes, &key)?,
+    )
+    .map_err(|error| format!("{}: {error}", signed.display()))
 }
 
 fn linked_entry(name: &str) -> Option<Option<u16>> {

@@ -173,6 +173,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "astral-devices"
+version = "0.1.0"
+dependencies = [
+ "adb_client",
+ "astral-core",
+ "astral-packaging",
+ "astral-release",
+ "astral-tools-support",
+ "base64 0.22.1",
+ "plist",
+ "ratatui",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "tungstenite",
+ "ureq 2.12.1",
+ "workspace-hack",
+ "zip",
+]
+
+[[package]]
 name = "astral-groups"
 version = "0.4.0"
 dependencies = [
@@ -251,8 +274,8 @@ dependencies = [
 name = "astral-tools"
 version = "0.11.0"
 dependencies = [
- "adb_client",
  "astral-core",
+ "astral-devices",
  "astral-lint",
  "astral-packaging",
  "astral-release",

@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::flags::{Flags, environment};
-use crate::repo;
+use astral_tools_support::flags::{Flags, environment};
+use astral_tools_support::repo;
 
 const PROFILE_FILE: &str = "astral-core.profdata";
 const TRAINING_TESTS: &[&str] = &[

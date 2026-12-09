@@ -5,9 +5,9 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::adb;
-use crate::files;
-use crate::flags::{Flags, environment};
-use crate::repo::{self, strings};
+use astral_tools_support::files;
+use astral_tools_support::flags::{Flags, environment};
+use astral_tools_support::repo::{self, strings};
 
 const API_LEVEL: &str = "28";
 const NATIVE_LIBRARY: &str = "libastral.so";
@@ -237,7 +237,7 @@ fn build(arguments: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let jar = std::fs::canonicalize(flags.get("patcher")).map_err(|error| error.to_string())?;
-    let runtime = crate::apk_patcher::runtime(&jar)?;
+    let runtime = astral_packaging::apk_patcher::runtime(&jar)?;
     let module = sideload_module(&natives, &output)?;
     let mut opened = false;
     for input in &inputs {
@@ -249,11 +249,16 @@ fn build(arguments: &[String]) -> Result<(), String> {
         let target = output.join("sideload").join(&name);
         files::copy(input, &target)?;
         if !is_config_split(&name) {
-            crate::apk_patcher::embed_loader(&target, &module, MODULE_PACKAGE, &runtime)?;
+            astral_packaging::apk_patcher::embed_loader(
+                &target,
+                &module,
+                MODULE_PACKAGE,
+                &runtime,
+            )?;
         }
         opened |= open_phoenix_access(&target)?;
         register_link_scheme(&target)?;
-        crate::apk_patcher::seal(&target, &runtime)?;
+        astral_packaging::apk_patcher::seal(&target, &runtime)?;
         println!("{}", target.display());
     }
     let _ = std::fs::remove_dir_all(output.join("sideload-module"));
@@ -266,13 +271,13 @@ fn build(arguments: &[String]) -> Result<(), String> {
 fn sideload_module(natives: &[(String, PathBuf)], output: &Path) -> Result<PathBuf, String> {
     let arm64: Vec<(String, PathBuf)> = natives
         .iter()
-        .filter(|(abi, _)| abi == crate::apk_patcher::SIDELOAD_ABI)
+        .filter(|(abi, _)| abi == astral_packaging::apk_patcher::SIDELOAD_ABI)
         .cloned()
         .collect();
     if arm64.is_empty() {
         return Err(format!(
             "the patched APKs need the {} library",
-            crate::apk_patcher::SIDELOAD_ABI
+            astral_packaging::apk_patcher::SIDELOAD_ABI
         ));
     }
     crate::android_module::build(&arm64, &output.join("sideload-module"))
@@ -407,7 +412,7 @@ fn verify_apk(apk: &Path) -> Result<(), String> {
         .to_string_lossy()
         .into_owned();
     let bytes = std::fs::read(apk).map_err(|error| format!("{name}: {error}"))?;
-    let digests = crate::apk_signing::verify(&bytes)
+    let digests = astral_packaging::apk_signing::verify(&bytes)
         .map_err(|error| format!("{name} does not verify: {error}"))?;
     if digests.iter().any(|digest| digest == DISCORD_CERTIFICATE) {
         Ok(())
@@ -520,20 +525,20 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
 const MODULE_PACKAGE: &str = "app.astral.android";
 
 fn open_phoenix_access(apk: &std::path::Path) -> Result<bool, String> {
-    let mut archive = crate::ipa_archive::Ipa::open(apk)?;
-    let Some(entry) = crate::phoenix::android_access_gate_entry(&mut archive)? else {
+    let mut archive = astral_packaging::ipa_archive::Ipa::open(apk)?;
+    let Some(entry) = astral_packaging::phoenix::android_access_gate_entry(&mut archive)? else {
         return Ok(false);
     };
-    crate::ipa_archive::rewrite(
+    astral_packaging::ipa_archive::rewrite(
         apk,
         "phoenix-access",
         |name| {
             if name == entry {
-                crate::ipa_archive::Action::Patch(Box::new(
-                    crate::phoenix::patch_android_access_gate,
+                astral_packaging::ipa_archive::Action::Patch(Box::new(
+                    astral_packaging::phoenix::patch_android_access_gate,
                 ))
             } else {
-                crate::ipa_archive::Action::Keep
+                astral_packaging::ipa_archive::Action::Keep
             }
         },
         Vec::new(),
@@ -554,20 +559,21 @@ fn register_link_scheme(apk: &std::path::Path) -> Result<(), String> {
     if is_config_split(name) {
         return Ok(());
     }
-    let manifest = crate::ipa_archive::Ipa::open(apk)?.read(MANIFEST)?;
-    let Some(patched) = crate::axml::add_scheme_filter(&manifest, LINK_ACTIVITY, LINK_SCHEME)?
+    let manifest = astral_packaging::ipa_archive::Ipa::open(apk)?.read(MANIFEST)?;
+    let Some(patched) =
+        astral_packaging::axml::add_scheme_filter(&manifest, LINK_ACTIVITY, LINK_SCHEME)?
     else {
         return Ok(());
     };
-    crate::ipa_archive::rewrite(
+    astral_packaging::ipa_archive::rewrite(
         apk,
         "link-scheme",
         |entry| {
             if entry == MANIFEST {
                 let patched = patched.clone();
-                crate::ipa_archive::Action::Patch(Box::new(move |_| Ok(patched)))
+                astral_packaging::ipa_archive::Action::Patch(Box::new(move |_| Ok(patched)))
             } else {
-                crate::ipa_archive::Action::Keep
+                astral_packaging::ipa_archive::Action::Keep
             }
         },
         Vec::new(),
