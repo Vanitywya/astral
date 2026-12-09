@@ -8,8 +8,8 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use crate::api::{self as lua, LuaState};
+use crate::handle::Lua;
 use crate::host::{self as host, Plugin};
-use crate::json::{push_json_protected, to_json};
 use crate::runtime::runtime;
 
 const UTF8_CONTINUATION_MASK: u8 = 0xc0;
@@ -102,23 +102,20 @@ pub fn open_link(url: &str) -> bool {
                 continue;
             };
 
-            let state = unsafe { (*plugin).state() };
+            let Some(mut lua) = plugin_lua(plugin) else {
+                continue;
+            };
 
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::lua_createtable(state, 0, 1);
-                set_text(state, "url", url);
-            }
+            lua.push_reference(reference);
+            lua.create_table(0, 1);
+            lua.set_text("url", url);
 
             if !host::call_or_stop(plugin, 1, 1, Event::LinkOpen.value()) {
                 continue;
             }
 
-            let handled = unsafe {
-                lua::lua_type(state, -1) == lua::TBOOLEAN && lua::lua_toboolean(state, -1) != 0
-            };
-
-            unsafe { lua::pop(state, 1) };
+            let handled = lua.is_true(-1);
+            lua.pop(1);
 
             if handled {
                 return true;
@@ -145,24 +142,21 @@ fn pick_expression_value(event: Event, field: &str, value: &str) -> bool {
                 continue;
             };
 
-            let state = unsafe { (*plugin).state() };
+            let Some(mut lua) = plugin_lua(plugin) else {
+                continue;
+            };
 
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::lua_createtable(state, 0, 2);
-                set_text(state, "channel_id", &channel);
-                set_text(state, field, value);
-            }
+            lua.push_reference(reference);
+            lua.create_table(0, 2);
+            lua.set_text("channel_id", &channel);
+            lua.set_text(field, value);
 
             if !host::call_or_stop(plugin, 1, 1, event.value()) {
                 return true;
             }
 
-            let handled = unsafe {
-                lua::lua_type(state, -1) == lua::TBOOLEAN && lua::lua_toboolean(state, -1) != 0
-            };
-
-            unsafe { lua::pop(state, 1) };
+            let handled = lua.is_true(-1);
+            lua.pop(1);
 
             if handled {
                 return true;
@@ -173,18 +167,8 @@ fn pick_expression_value(event: Event, field: &str, value: &str) -> bool {
     false
 }
 
-unsafe fn set_text(state: *mut LuaState, key: &str, value: &str) {
-    unsafe {
-        lua::push_str(state, value);
-        lua::set_field(state, -2, key);
-    }
-}
-
-unsafe fn set_flag(state: *mut LuaState, key: &str, value: bool) {
-    unsafe {
-        lua::lua_pushboolean(state, c_int::from(value));
-        lua::set_field(state, -2, key);
-    }
+fn plugin_lua(plugin: *mut Plugin) -> Option<Lua> {
+    Lua::of_plugin(unsafe { &*plugin })
 }
 
 pub struct MessageFacts {
@@ -213,31 +197,28 @@ fn filter_message(facts: &MessageFacts, edited: bool) -> bool {
                 continue;
             };
 
-            let state = unsafe { (*plugin).state() };
+            let Some(mut lua) = plugin_lua(plugin) else {
+                continue;
+            };
 
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::lua_createtable(state, 0, 9);
-                set_text(state, "message_id", &facts.message_id);
-                set_text(state, "channel_id", &facts.channel_id);
-                set_text(state, "author_id", &facts.author_id);
-                set_flag(state, "edited", edited);
-                set_text(state, "referenced_author_id", &facts.referenced_author_id);
-                set_text(state, "content", &facts.content);
-                set_flag(state, "from_me", facts.from_me);
-                set_flag(state, "direct", facts.direct);
-                set_flag(state, "open", facts.open);
-            }
+            lua.push_reference(reference);
+            lua.create_table(0, 9);
+            lua.set_text("message_id", &facts.message_id);
+            lua.set_text("channel_id", &facts.channel_id);
+            lua.set_text("author_id", &facts.author_id);
+            lua.set_flag("edited", edited);
+            lua.set_text("referenced_author_id", &facts.referenced_author_id);
+            lua.set_text("content", &facts.content);
+            lua.set_flag("from_me", facts.from_me);
+            lua.set_flag("direct", facts.direct);
+            lua.set_flag("open", facts.open);
 
             if !host::call_or_stop(plugin, 1, 1, Event::MessageFilter.value()) {
                 break;
             }
 
-            let filtered = unsafe {
-                lua::lua_type(state, -1) == lua::TBOOLEAN && lua::lua_toboolean(state, -1) != 0
-            };
-
-            unsafe { lua::pop(state, 1) };
+            let filtered = lua.is_true(-1);
+            lua.pop(1);
 
             if filtered {
                 return true;
@@ -295,26 +276,22 @@ fn emit_message_create(facts: &MessageFacts, mentions: &Mentions) {
                 continue;
             };
 
-            let state = unsafe { (*plugin).state() };
+            let Some(mut lua) = plugin_lua(plugin) else {
+                continue;
+            };
 
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::lua_createtable(state, 0, 10);
-                set_text(state, "message_id", &facts.message_id);
-
-                if !facts.guild_id.is_empty() {
-                    set_text(state, "guild_id", &facts.guild_id);
-                }
-
-                set_flag(state, "everyone", mentions.everyone);
-                set_flag(state, "role_mentioned", mentions.role);
-                set_text(state, "channel_id", &facts.channel_id);
-                set_text(state, "author_id", &facts.author_id);
-                set_flag(state, "from_me", facts.from_me);
-                set_flag(state, "mentioned", mentions.user);
-                set_flag(state, "direct", facts.direct);
-                set_flag(state, "open", facts.open);
-            }
+            lua.push_reference(reference);
+            lua.create_table(0, 10);
+            lua.set_text("message_id", &facts.message_id);
+            lua.set_optional("guild_id", &facts.guild_id);
+            lua.set_flag("everyone", mentions.everyone);
+            lua.set_flag("role_mentioned", mentions.role);
+            lua.set_text("channel_id", &facts.channel_id);
+            lua.set_text("author_id", &facts.author_id);
+            lua.set_flag("from_me", facts.from_me);
+            lua.set_flag("mentioned", mentions.user);
+            lua.set_flag("direct", facts.direct);
+            lua.set_flag("open", facts.open);
 
             if !host::call_or_stop(plugin, 1, 0, Event::MessageCreate.value()) {
                 break;
@@ -353,50 +330,46 @@ fn run_gateway_subscribers(envelope: &mut Value) -> Verdict {
                 continue;
             };
 
-            let state = unsafe { (*plugin).state() };
-            let top = unsafe { lua::lua_gettop(state) };
-
-            let pushed = unsafe {
-                lua::push_reference(state, reference);
-                lua::lua_createtable(state, 0, 4);
-                set_text(state, "type", &kind);
-
-                if let Some(sequence) = envelope.get("s").and_then(Value::as_i64) {
-                    lua::lua_pushinteger(state, sequence);
-                    lua::set_field(state, -2, "seq");
-                }
-
-                push_json_protected(state, envelope.get("d").unwrap_or(&Value::Null), 0)
+            let Some(mut lua) = plugin_lua(plugin) else {
+                continue;
             };
 
-            if !pushed {
-                unsafe { lua::lua_settop(state, top) };
+            let top = lua.top();
+            lua.push_reference(reference);
+            lua.create_table(0, 4);
+            lua.set_text("type", &kind);
+
+            if let Some(sequence) = envelope.get("s").and_then(Value::as_i64) {
+                lua.push_integer(sequence);
+                lua.set_field(-2, "seq");
+            }
+
+            if !lua.push_json_protected(envelope.get("d").unwrap_or(&Value::Null), 0) {
+                lua.set_top(top);
                 skip_oversized_event(plugin, &kind);
                 continue;
             }
 
-            unsafe { lua::set_field(state, -2, "data") };
+            lua.set_field(-2, "data");
 
             if !host::call_or_stop(plugin, 1, 1, Event::Gateway.value()) {
                 break;
             }
 
-            if unsafe {
-                lua::lua_type(state, -1) == lua::TBOOLEAN && lua::lua_toboolean(state, -1) == 0
-            } {
-                unsafe { lua::pop(state, 1) };
+            if lua.kind(-1) == lua::TBOOLEAN && !lua.to_bool(-1) {
+                lua.pop(1);
                 envelope["t"] = json!("ASTRAL_FILTERED");
                 return Verdict::Drop;
             }
 
-            if unsafe { lua::is_table(state, -1) }
-                && let Some(replaced) = unsafe { to_json(state, -1, 0) }
+            if lua.is_table(-1)
+                && let Some(replaced) = lua.to_json(-1, 0)
             {
                 envelope["d"] = replaced;
                 verdict = Verdict::Changed;
             }
 
-            unsafe { lua::pop(state, 1) };
+            lua.pop(1);
         }
     }
 
@@ -790,36 +763,36 @@ fn finish_media_save(id: u64) {
     }
 }
 
-unsafe fn reply_album(state: *mut LuaState) -> Option<String> {
-    if unsafe { lua::lua_type(state, 2) } != lua::TTABLE {
+fn reply_album(lua: &mut Lua) -> Option<String> {
+    if lua.kind(2) != lua::TTABLE {
         return None;
     }
 
-    unsafe { lua::get_field(state, 2, "album") };
+    lua.get_field(2, "album");
 
-    let album = if unsafe { lua::lua_type(state, -1) } == lua::TSTRING {
-        unsafe { lua::to_bytes(state, -1) }
-            .and_then(|bytes| album_name(&String::from_utf8_lossy(bytes)))
+    let album = if lua.kind(-1) == lua::TSTRING {
+        lua.text(-1).and_then(|text| album_name(&text))
     } else {
         None
     };
 
-    unsafe { lua::lua_settop(state, -2) };
+    lua.set_top(-2);
 
     album
 }
 
 unsafe extern "C" fn reply_media_save(state: *mut LuaState) -> c_int {
-    let id = unsafe { lua::to_integer(state, lua::upvalue_index(1)) } as u64;
-    let step = unsafe { lua::to_integer(state, lua::upvalue_index(2)) } as usize;
+    let mut lua = unsafe { Lua::from_raw(state) };
+    let id = lua.to_integer(lua::upvalue_index(1)) as u64;
+    let step = lua.to_integer(lua::upvalue_index(2)) as usize;
 
-    let url = if unsafe { lua::lua_type(state, 1) } == lua::TSTRING {
-        unsafe { lua::to_bytes(state, 1) }.map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+    let url = if lua.kind(1) == lua::TSTRING {
+        lua.text(1)
     } else {
         None
     };
 
-    let album = unsafe { reply_album(state) };
+    let album = reply_album(&mut lua);
     let _held = host::lock();
     let mut saves = media_saves();
 
@@ -841,20 +814,12 @@ unsafe extern "C" fn reply_media_save(state: *mut LuaState) -> c_int {
     0
 }
 
-unsafe fn push_media_save(state: *mut LuaState, save: &MediaSave) {
-    unsafe {
-        lua::lua_createtable(state, 0, 4);
-        set_text(state, "url", &save.url);
-        set_text(state, "kind", save.kind.value());
-
-        if !save.channel_id.is_empty() {
-            set_text(state, "channel_id", &save.channel_id);
-        }
-
-        if !save.message_id.is_empty() {
-            set_text(state, "message_id", &save.message_id);
-        }
-    }
+fn push_media_save(lua: &mut Lua, save: &MediaSave) {
+    lua.create_table(0, 4);
+    lua.set_text("url", &save.url);
+    lua.set_text("kind", save.kind.value());
+    lua.set_optional("channel_id", &save.channel_id);
+    lua.set_optional("message_id", &save.message_id);
 }
 
 fn advance_media_save(id: u64) {
@@ -898,19 +863,19 @@ fn advance_media_save(id: u64) {
             continue;
         };
 
-        let state = unsafe { (*plugin).state() };
-        let top = unsafe { lua::lua_gettop(state) };
+        let Some(mut lua) = plugin_lua(plugin) else {
+            continue;
+        };
 
-        unsafe {
-            lua::push_reference(state, reference);
-            push_media_save(state, &save);
-            lua::lua_pushinteger(state, id as i64);
-            lua::lua_pushinteger(state, step as i64);
-            lua::lua_pushcclosure(state, reply_media_save, 2);
-        }
+        let top = lua.top();
+        lua.push_reference(reference);
+        push_media_save(&mut lua, &save);
+        lua.push_integer(id as i64);
+        lua.push_integer(step as i64);
+        lua.push_closure(reply_media_save, 2);
 
         if !host::call(plugin, 2, 0, "media save") {
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
             host::fail_and_stop(plugin);
 
             if media_saves()
@@ -924,7 +889,7 @@ fn advance_media_save(id: u64) {
             return;
         }
 
-        unsafe { lua::lua_settop(state, top) };
+        lua.set_top(top);
         return;
     }
 }
@@ -1013,32 +978,31 @@ pub fn transform_outgoing_message(channel: &str, operation: &str, content: &str)
                 break;
             }
 
-            let state = unsafe { (*plugin).state() };
-            let top = unsafe { lua::lua_gettop(state) };
+            let Some(mut lua) = plugin_lua(plugin) else {
+                break;
+            };
 
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::push_bytes(state, &transformed);
-                lua::lua_createtable(state, 0, 2);
-                set_text(state, "channel_id", channel);
-                set_text(state, "operation", operation);
-            }
+            let top = lua.top();
+            lua.push_reference(reference);
+            lua.push_bytes(&transformed);
+            lua.create_table(0, 2);
+            lua.set_text("channel_id", channel);
+            lua.set_text("operation", operation);
 
             if !host::call(plugin, 2, 1, "outgoing message transform") {
-                unsafe { lua::lua_settop(state, top) };
+                lua.set_top(top);
                 host::fail_and_stop(plugin);
                 break;
             }
 
-            if unsafe { lua::lua_type(state, -1) } == lua::TSTRING
-                && let Some(value) =
-                    unsafe { lua::to_bytes(state, -1) }.filter(|value| value.len() <= 20000)
+            if lua.kind(-1) == lua::TSTRING
+                && let Some(value) = lua.bytes(-1).filter(|value| value.len() <= 20000)
             {
                 changed = changed || value != transformed.as_slice();
                 transformed = value.to_vec();
             }
 
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
         }
     }
 
@@ -1103,27 +1067,27 @@ pub fn composer_styles(text: &[u8]) -> Value {
         };
 
         for reference in references {
-            let state = unsafe { (*plugin).state() };
-            let top = unsafe { lua::lua_gettop(state) };
+            let Some(mut lua) = plugin_lua(plugin) else {
+                break;
+            };
 
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::push_bytes(state, text);
-                lua::lua_createtable(state, 0, 2);
-                crate::host::hooks::set_optional(state, "channel_id", &channel);
+            let top = lua.top();
+            lua.push_reference(reference);
+            lua.push_bytes(text);
+            lua.create_table(0, 2);
+            lua.set_optional("channel_id", &channel);
 
-                if let Some(guild) = &guild {
-                    crate::host::hooks::set_text(state, "guild_id", guild);
-                }
+            if let Some(guild) = &guild {
+                lua.set_text("guild_id", guild);
             }
 
             if !host::call(plugin, 2, 1, "composer formatting") {
-                unsafe { lua::lua_settop(state, top) };
+                lua.set_top(top);
                 host::fail_and_stop(plugin);
                 break;
             }
 
-            if let Some(Value::Array(runs)) = unsafe { to_json(state, -1, 0) } {
+            if let Some(Value::Array(runs)) = lua.to_json(-1, 0) {
                 for run in runs.iter().take(128) {
                     if result.len() >= 256 {
                         break;
@@ -1176,7 +1140,7 @@ pub fn composer_styles(text: &[u8]) -> Value {
                 }
             }
 
-            unsafe { lua::lua_settop(state, top) };
+            lua.set_top(top);
 
             if result.len() >= 256 {
                 return Value::Array(result);
@@ -1204,16 +1168,16 @@ pub fn emit_audio_playback(
                 continue;
             };
 
-            let state = unsafe { (*plugin).state() };
+            let Some(mut lua) = plugin_lua(plugin) else {
+                continue;
+            };
 
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::lua_createtable(state, 0, 4);
-                set_text(state, "state", change.name());
-                set_text(state, "id", &playback.id);
-                set_text(state, "url", &playback.url);
-                set_text(state, "title", &playback.title);
-            }
+            lua.push_reference(reference);
+            lua.create_table(0, 4);
+            lua.set_text("state", change.name());
+            lua.set_text("id", &playback.id);
+            lua.set_text("url", &playback.url);
+            lua.set_text("title", &playback.title);
 
             if !host::call_or_stop(plugin, 1, 0, Event::AudioPlayback.value()) {
                 break;
@@ -1237,19 +1201,15 @@ pub fn emit_notification_reply(plugin_id: &str, channel: &str, message: &str, te
                 continue;
             };
 
-            let state = unsafe { (*plugin).state() };
+            let Some(mut lua) = plugin_lua(plugin) else {
+                continue;
+            };
 
-            unsafe {
-                lua::push_reference(state, reference);
-                lua::lua_createtable(state, 0, 3);
-                set_text(state, "channel_id", channel);
-
-                if !message.is_empty() {
-                    set_text(state, "message_id", message);
-                }
-
-                set_text(state, "text", text);
-            }
+            lua.push_reference(reference);
+            lua.create_table(0, 3);
+            lua.set_text("channel_id", channel);
+            lua.set_optional("message_id", message);
+            lua.set_text("text", text);
 
             if !host::call_or_stop(plugin, 1, 0, Event::NotificationReply.value()) {
                 break;
