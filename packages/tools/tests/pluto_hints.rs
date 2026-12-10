@@ -12,7 +12,9 @@ fn type_hint_mismatches_fail_the_pluto_check() {
         "local function twice(value: number): number\n\treturn value * 2\nend\nreturn twice(\"x\")\n",
     )
     .expect("mismatched");
-    assert!(check_pluto(&[typed.to_string_lossy().into_owned()]).is_ok());
+    if let Err(report) = check_pluto(&[typed.to_string_lossy().into_owned()]) {
+        panic!("{report}");
+    }
     let report = check_pluto(&[mismatched.to_string_lossy().into_owned()]).expect_err("mismatch");
     assert!(report.contains("type-mismatch"), "{report}");
     let _ = std::fs::remove_dir_all(directory);
