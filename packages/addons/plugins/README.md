@@ -1,6 +1,6 @@
 # Plugins
 
-86 first-party plugins for astral, each in its own folder here.
+87 first-party plugins for astral, each in its own folder here.
 
 <!-- Generated from each manifest.toml by `astral readme`. Do not edit by hand. -->
 
@@ -39,6 +39,7 @@
 - <img src="../../assets/readme-icons/arrows-left-right-icon.svg" width="20" height="20" align="absmiddle" alt=""> [Left Handed Mode](left-handed-mode/): Mirrors the chat input, so the send and emoji buttons sit on the left within reach of your thumb.
 - <img src="../../assets/readme-icons/text-icon.svg" width="20" height="20" align="absmiddle" alt=""> [Live Markdown](live-markdown/): Shows markdown as you type it in the message box: bold, italics, underline, strikethrough, code, spoilers, headings, quotes and custom emoji.
 - <img src="../../assets/readme-icons/bell-icon.svg" width="20" height="20" align="absmiddle" alt=""> [Local Notifications](local-notifications/): Notifies you of mentions and DMs on installs where Discord's push notifications do not arrive, by keeping Discord connected in the background. iOS only.
+- <img src="../../assets/readme-icons/mark-all-as-read.svg" width="20" height="20" align="absmiddle" alt=""> [Mark All As Read](mark-all-as-read/): Adds a Read all button under the Messages button that marks every channel in every server as read.
 - <img src="../../assets/readme-icons/star-icon.svg" width="20" height="20" align="absmiddle" alt=""> [Media Favorites](media-favorites/): Lets you favorite any image or video from the media viewer, so it shows up with your favorite GIFs.
 - <img src="../../assets/readme-icons/user-circle-icon.svg" width="20" height="20" align="absmiddle" alt=""> [Mention Avatars](mention-avatars/): Shows user avatars and role icons inside mentions.
 - <img src="../../assets/readme-icons/bell-icon.svg" width="20" height="20" align="absmiddle" alt=""> [Mention Haptics](mention-haptics/): Taps your phone when a new message mentions you or arrives in a DM while Discord is open.
