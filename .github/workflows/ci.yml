@@ -64,6 +64,7 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: ./.github/actions/wild
 

@@ -64,8 +64,10 @@ local fn switch_group(kind, items, index)
 	return move(items, index, #items)
 end
 
+local ARROWS = { up = "res://ic_mana_chevron_small_up", down = "res://ic_mana_chevron_small_down" }
+
 local fn arrow(name, action, enabled)
-	return build.icon($"res://ic_mana_chevron_small_{name}", {
+	return build.icon(ARROWS[name], {
 		size = 22,
 		color = enabled and astral.SheetColor.Primary or astral.SheetColor.Muted,
 		action = enabled and action or nil,
@@ -124,5 +126,5 @@ local fn open(kind)
 end
 
 astral.settings.button("composer", t("COMPOSER"), || -> open("composer"), { subtitle = t("COMPOSER_SUBTITLE"), icon = "res://ic_mana_chat" })
-astral.settings.button("message_menu", t("MESSAGE_MENU"), || -> open("message_menu"), { subtitle = t("MESSAGE_MENU_SUBTITLE"), icon = "res://ic_mana_list_bulleted" })
+astral.settings.button("message_menu", t("MESSAGE_MENU"), || -> open("message_menu"), { subtitle = t("MESSAGE_MENU_SUBTITLE"), icon = "res://ic_mana_list_bullets" })
 

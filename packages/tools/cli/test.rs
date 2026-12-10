@@ -124,7 +124,14 @@ pub fn build_pluto(optimization: &str) -> Result<String, String> {
     } else {
         arguments.push("-lreadline".into());
     }
-    repo::run(&repo::path(&[]), "c++", &arguments)?;
+    let status = std::process::Command::new("c++")
+        .args(&arguments)
+        .current_dir(repo::path(&[]))
+        .status()
+        .map_err(|error| format!("c++ link: {error}"))?;
+    if !status.success() {
+        return Err(format!("c++ link: {status}"));
+    }
     Ok(repo::text(&binary))
 }
 

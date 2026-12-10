@@ -260,12 +260,19 @@ fn declared_methods(
     Ok(methods)
 }
 
+const PACKED_SWITCH_PAYLOAD: u16 = 0x0100;
+const SPARSE_SWITCH_PAYLOAD: u16 = 0x0200;
+const FILL_ARRAY_DATA_PAYLOAD: u16 = 0x0300;
+const CONST_WIDE: u16 = 0x18;
+const INVOKE_POLYMORPHIC: u16 = 0xfa;
+const INVOKE_POLYMORPHIC_RANGE: u16 = 0xfb;
+
 fn instruction_width(dex: &Dex, at: usize) -> Result<usize, String> {
     let unit = dex.u16(at)?;
     let width = match unit {
-        0x0100 => usize::from(dex.u16(at + 2)?) * 2 + 4,
-        0x0200 => usize::from(dex.u16(at + 2)?) * 4 + 2,
-        0x0300 => {
+        PACKED_SWITCH_PAYLOAD => usize::from(dex.u16(at + 2)?) * 2 + 4,
+        SPARSE_SWITCH_PAYLOAD => usize::from(dex.u16(at + 2)?) * 4 + 2,
+        FILL_ARRAY_DATA_PAYLOAD => {
             let element = dex.u16(at + 2)? as usize;
             let count = dex.u32(at + 4)? as usize;
             (element * count).div_ceil(2) + 4
@@ -309,8 +316,8 @@ fn opcode_width(opcode: u16) -> usize {
         | 0x74..=0x78
         | 0xfc
         | 0xfd => 3,
-        0x18 => 5,
-        0xfa | 0xfb => 4,
+        CONST_WIDE => 5,
+        INVOKE_POLYMORPHIC | INVOKE_POLYMORPHIC_RANGE => 4,
         _ => 1,
     }
 }
