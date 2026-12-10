@@ -1,8 +1,8 @@
 use super::fast_map::{HashMap, HashSet};
 use super::tag::{Op, Tag};
 use crate::lua::enums::{BubbleGrouping, ReplyPlacement, TimePlacement};
-use core::ffi::{c_char, c_int};
 use crate::support::os::OsStrExt;
+use core::ffi::{c_char, c_int};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
@@ -3555,9 +3555,15 @@ fn put_tagged_children(out: &mut Out, parent: i32, children: &[i32], slot: &Tags
     let own_trailing: &[i32] = if after_time_row.is_some() { &[] } else { &slot.trailing };
     let insert_at = timestamp.unwrap_or(children.len());
     let trailing_at = timestamp.map_or(children.len(), |position| position + 1);
-    out.put_children(parent, &merged_children(children, insert_at, &slot.roots, trailing_at, own_trailing));
+    out.put_children(
+        parent,
+        &merged_children(children, insert_at, &slot.roots, trailing_at, own_trailing),
+    );
     if let Some((row, row_children, time_at)) = after_time_row {
-        out.put_children(row, &merged_children(&row_children, row_children.len(), &[], time_at + 1, &slot.trailing));
+        out.put_children(
+            row,
+            &merged_children(&row_children, row_children.len(), &[], time_at + 1, &slot.trailing),
+        );
     }
 }
 
