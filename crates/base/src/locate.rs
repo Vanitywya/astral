@@ -736,6 +736,30 @@ fn phoenix_access_gate(image: &Image) -> Option<Vec<u64>> {
         })
 }
 
+fn build_expiry_check(image: &Image) -> Option<u64> {
+    use super::build_expiry::{BUILD_EXPIRED_LOG, Code, locate};
+    let mut literals = Vec::new();
+
+    for section in &image.strings {
+        needle_addresses(image, *section, BUILD_EXPIRED_LOG, &mut literals);
+    }
+
+    let starts = image.decoded_starts.get_or_init(|| image.decode_starts());
+    let code = Code {
+        bytes: image.bytes(image.text.addr, image.text.size)?,
+        address: image.text.addr,
+        starts,
+    };
+
+    locate(&code, &literals).map(|state| state - image.text_base)
+}
+
+pub fn build_expiry(view: &AstralImageView) -> u64 {
+    parse(view)
+        .and_then(|image| build_expiry_check(&image))
+        .unwrap_or(0)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn astral_locate_phoenix_access_gate(
     image: *const AstralImageView,
