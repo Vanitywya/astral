@@ -1,14 +1,14 @@
 phoenix = true
 channel = "beta"
 version = "360.0"
-build = "127449"
-phoenixUUID = "8a2dc6b7-cf56-3f4a-aad4-829b7609793c"
+build = "127631"
+phoenixUUID = "5b80603c-f6fa-3e6d-8f02-538427f154f5"
 accessGate = 1
 expiring = [
     "host callbacks box",
     "opsArrived prologue",
 ]
-serdeTables = 2637
+serdeTables = 2640
 exports = [
     "_discord_dave_from_app_install",
     "_discord_krisp_from_app_install",
@@ -159,8 +159,7 @@ structs = [
     "CONJURE_SETUP_KEY_STORED,Saved",
     "CONJURE_SETUP_OPTIONAL,Optional",
     "CONJURE_SHARE_TO_SERVER_PICKER,Server",
-    "CONJURE_SHARING_COLLABORATORS,Collaborators",
-    "CONJURE_SHARING_PUBLIC,Public",
+    "CONJURE_SHARING_ANYONE,Anyone",
     "CONJURE_STATUS_BUILDING,Conjuring",
     "CONJURE_TODO_STATUS_COMPLETED,Done",
     "CONJURE_TODO_TITLE,Tasks",
@@ -210,7 +209,6 @@ structs = [
     "INVITE_SPLASH,ANIMATED_ICON,BANNER,ROLE_ICONS",
     "INVITE_SPLASH,ANIMATED_ICON,BANNER,ROLE_ICONS,ANIMATED_BANNER,VANITY_URL,ENHANCED_ROLE_COLORS,GUILD_TAGS,MORE_EMOJI,MORE_STICKERS,MORE_SOUNDBOARD,VIP_REGIONS,AUDIO_BITRATE_128_KBPS,AUDIO_BITRATE_256_KBPS,AUDIO_BITRATE_384_KBPS,VIDEO_QUALITY_1080_60FPS,MAX_FILE_SIZE_50_MB,MAX_FILE_SIZE_100_MB",
     "KB,MB,GB,TB,PB",
-    "KE,circle_error,jE,circle_information",
     "LEGITIMATE_ACTIVITY,DM_SPAM,JOIN_RAID,OTHER",
     "LIBDISCORD_ENV,LIBDISCORD_WEB_ORIGIN,LIBDISCORD_API_BASE,LIBDISCORD_GATEWAY_URL,LIBDISCORD_REMOTE_AUTH_URL,LIBDISCORD_RTC_LATENCY_URL",
     "LOCAL_CLIPS_SESSION_UPDATE,LOCAL_CLIPS_GAME_EVENT,LOCAL_CLIPS_AUDIO_EVENT,LOCAL_CLIPS_LIBRARY_UPDATE",
@@ -250,7 +248,7 @@ structs = [
     "READY,USER_SETTINGS_PROTO_UPDATE,RELATIONSHIP_ADD,RELATIONSHIP_UPDATE,RELATIONSHIP_REMOVE",
     "READY,USER_SETTINGS_PROTO_UPDATE,USER_SETTINGS_UPDATE,USER_UPDATE",
     "READY,USER_UPDATE,VIRTUAL_CURRENCY_BALANCE_UPDATE,ENTITLEMENT_CREATE,ENTITLEMENT_UPDATE,ENTITLEMENT_DELETE,WALLET_BALANCE_UPDATE",
-    "RPC_EMBEDDED_APP_SCOPE,RPC_AUTHENTICATED_SCOPE,RPC_EMBEDDED_APP_SCOPE,RPC_EMBEDDED_APP_SCOPE,RPC_AUTHENTICATED_SCOPE",
+    "RPC_EMBEDDED_APP_SCOPE,RPC_AUTHENTICATED_SCOPE,RPC_EMBEDDED_APP_SCOPE",
     "SAVE,Save",
     "SHARE,Share",
     "SIGSEGV,SIGBUS,SIGILL,SIGFPE,EXC_BAD_ACCESS,EXC_BAD_INSTRUCTION",
@@ -327,7 +325,6 @@ structs = [
     "av_error_reported,media_session_joined,screenshare_finished,voice_connection_success,voice_disconnect",
     "b,bps,byte,bytes,dp,fps,frames,gb,gib,hz,kb,kbps,khz,kib,mb,mbps,mhz,mib,min,ms,ns,pt,px,s,sec,secs,us,blocks,packets,pkts,samples,sent,recv,received,dropped,total,items,entries",
     "b,k",
-    "badges,g,connections",
     "base,shoes,outfit,face,hat,wearable,aura",
     "begin,end",
     "bg,bg,cs,cs,da,da,de,de,el,el",
@@ -383,9 +380,9 @@ structs = [
     "data,user",
     "data,user_de",
     "data_saver,standard,best",
-    "db,db_preview,runtime,runtime_preview,bot,bot_preview",
     "dd,dt",
     "decode,encode,process",
+    "deeplink,P",
     "default,brand,danger,premium,success",
     "default,nitro",
     "default,staging,local",
@@ -483,6 +480,7 @@ structs = [
     "light,dark",
     "load,error",
     "log,debug_history_state,debug_backlog,debug_status,debug_git_info,restart_agent_result,timing_trace_events",
+    "logs,db,db_preview,runtime,runtime_preview,bot,bot_preview",
     "low,medium,high,xhigh,max",
     "low,mid,high",
     "main,main10",
@@ -556,12 +554,14 @@ structs = [
     "query,sentiment_survey_actioned,free_text",
     "quest_remote_auth,everyone,here,discord,hypesquad,snowsgiving",
     "quests,shop,nitro_wheel,settings",
+    "queue_ms,dns_ms,connect_ms,tls_ms,request_ms,download_ms",
     "queued,sending,failed",
     "quit_requested,end_session,os_terminate_notice,sigterm,quit_timeout,ota_fail",
     "rar,zip",
     "ready,uploading",
     "realtime,manual",
     "reply,thinking,segment_settled,compaction,retry,saving,assistant_delta,thinking_lifecycle,todos,node,build_error,healthcheck_failed,healthcheck_deferred,deploying,preview_ready,project_named,reaction,plan_proposed,clarification,turn_result,error,ideas,intake,restore_proposal,attachment,awaiting_user,usage,app_profile_updated,preview_app_published,cover_capture",
+    "reporter,wer",
     "request_id,over_mcp,fields,note,copy_values",
     "revision,bucket,override,population,hash_result,aa_mode,trigger_debugging_enabled,holdout_name,holdout_revision,holdout_bucket",
     "roleStyle,officialMessageStyle,officialMessageStyleExplicitlySet,displayNameStylesEnabled,minToastDurationMs,alwaysShowLinkDecorations,switchIconsEnabled,syncProfileThemeWithUserTheme,prefersReducedMotion,youBarNameplateAnimation,youBarAvatarDecoAnimation,saturation,desaturateUserColors,contrast,font_scale_index,classic_chat_text,voice_push_to_talk,voice_threshold_db,voice_auto_threshold,voice_vad_krisp,voice_noise_suppression,voice_echo_cancellation,voice_automatic_gain_control,voice_output_volume,voice_stream_attenuation,mobile_voice_overlay,in_app_message_sounds,screen_downtime_reminder",
@@ -678,12 +678,12 @@ structs = [
 supported = true
 
 [probe]
-opsArrived = 4830736
-hostCall = 839340
-hostVtable = 89337416
+opsArrived = 4878700
+hostCall = 846844
+hostVtable = 89954704
 propertyCount = 1040
 resolved = 112
-reducerTable = 88023896
+reducerTable = 88635736
 
 [probe.properties]
 absolute = 0

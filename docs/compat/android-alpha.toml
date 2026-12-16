@@ -1,5 +1,5 @@
 channel = "alpha"
-versionCode = 360202
+versionCode = 360204
 apks = ["base.apk"]
 phoenix = true
 supported = true
