@@ -8,6 +8,7 @@ import type {
 
 import { createLabelAtlas, type LabelAtlas } from './gpu-labels';
 import { intersect, layerOf, placeLayers, shifted, type Offset } from './gpu-layers';
+import { canMove, openMovingPicture, type MovingPicture } from './gpu-pictures';
 import { IMAGE_SHADER, SHAPE_SHADER } from './gpu-shaders';
 import { pictureSource } from './phoenix-style';
 
@@ -25,9 +26,12 @@ const LAYER_FLOATS = 16;
 const LAYER_STRIDE = 256;
 const LAYER_BYTES = LAYER_FLOATS * BYTES_PER_FLOAT;
 
+const painters = new WeakMap<HTMLCanvasElement, () => void>();
+
 export type GpuPainter = {
-	load: (drawing: Drawing, width: number, height: number) => void;
+	load: (drawing: Drawing, width: number, height: number, offsets: Offset[]) => void;
 	scroll: (offsets: Offset[]) => void;
+	rest: (resting: boolean) => void;
 	destroy: () => void;
 };
 
@@ -41,6 +45,7 @@ type Step = {
 	picture: string | null;
 	group: GPUBindGroup | null;
 	box: boolean;
+	hole: boolean;
 };
 
 type Scene = {
@@ -61,11 +66,13 @@ type Gpu = {
 	device: GPUDevice;
 	format: GPUTextureFormat;
 	shapePipeline: GPURenderPipeline;
+	holePipeline: GPURenderPipeline;
 	imagePipeline: GPURenderPipeline;
 	layerLayout: GPUBindGroupLayout;
 	contentLayout: GPUBindGroupLayout;
 	labels: LabelAtlas;
 	pictures: Map<string, GPUBindGroup>;
+	moving: Map<string, MovingPicture>;
 	groupOf: (texture: GPUTexture) => GPUBindGroup;
 };
 
@@ -74,8 +81,14 @@ const BLEND: GPUBlendState = {
 	alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
 };
 
+const CUT_OUT: GPUBlendState = {
+	color: { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' },
+	alpha: { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' },
+};
+
 const bitmaps = new Map<string, Promise<Bitmap>>();
 const reloads = new Set<() => void>();
+const repaints = new Set<() => void>();
 let shared: Promise<Gpu | undefined> | undefined;
 
 function cutData(clip: DrawClip | null): number[] {
@@ -219,13 +232,17 @@ async function createGpu(): Promise<Gpu | undefined> {
 		],
 	});
 
-	function pipeline(code: string, layouts: GPUBindGroupLayout[]): GPURenderPipeline {
+	function pipeline(
+		code: string,
+		layouts: GPUBindGroupLayout[],
+		blend: GPUBlendState = BLEND,
+	): GPURenderPipeline {
 		const module = device!.createShaderModule({ code });
 
 		return device!.createRenderPipeline({
 			layout: device!.createPipelineLayout({ bindGroupLayouts: layouts }),
 			vertex: { module, entryPoint: 'vertex_main' },
-			fragment: { module, entryPoint: 'fragment_main', targets: [{ format, blend: BLEND }] },
+			fragment: { module, entryPoint: 'fragment_main', targets: [{ format, blend }] },
 		});
 	}
 
@@ -249,13 +266,35 @@ async function createGpu(): Promise<Gpu | undefined> {
 		device,
 		format,
 		shapePipeline: pipeline(SHAPE_SHADER, [layerLayout, contentLayout]),
+		holePipeline: pipeline(SHAPE_SHADER, [layerLayout, contentLayout], CUT_OUT),
 		imagePipeline: pipeline(IMAGE_SHADER, [layerLayout, contentLayout, pictureLayout]),
 		layerLayout,
 		contentLayout,
 		labels,
 		pictures: new Map(),
+		moving: new Map(),
 		groupOf,
 	};
+}
+
+async function animate(gpu: Gpu, source: string, texture: GPUTexture) {
+	function show(image: VideoFrame) {
+		if (image.displayWidth === texture.width && image.displayHeight === texture.height) {
+			gpu.device.queue.copyExternalImageToTexture(
+				{ source: image },
+				{ texture, premultipliedAlpha: true },
+				[texture.width, texture.height],
+			);
+			repaints.forEach((repaint) => repaint());
+		}
+	}
+
+	const moving = await openMovingPicture(source, show).catch(() => undefined);
+
+	if (moving) {
+		gpu.moving.set(source, moving);
+		repaints.forEach((repaint) => repaint());
+	}
 }
 
 async function loadPicture(gpu: Gpu, source: string) {
@@ -280,6 +319,10 @@ async function loadPicture(gpu: Gpu, source: string) {
 		size,
 	);
 	gpu.pictures.set(source, gpu.groupOf(texture));
+
+	if (canMove(source)) {
+		void animate(gpu, source, texture);
+	}
 }
 
 function stepsOf(gpu: Gpu, shapes: DrawShape[], scale: number) {
@@ -294,7 +337,7 @@ function stepsOf(gpu: Gpu, shapes: DrawShape[], scale: number) {
 
 		list.push(...data);
 
-		if (last?.box && step.box && last.layer === step.layer) {
+		if (last?.box && step.box && last.hole === step.hole && last.layer === step.layer) {
 			const [x, y, width, height] = last.bounds;
 			const left = Math.min(x, step.bounds[0]);
 			const top = Math.min(y, step.bounds[1]);
@@ -320,7 +363,7 @@ function stepsOf(gpu: Gpu, shapes: DrawShape[], scale: number) {
 			const layer = layerOf(shape.scroller);
 
 			add(
-				{ layer, bounds: reachOf(shape), picture, group: null, box: false },
+				{ layer, bounds: reachOf(shape), picture, group: null, box: false, hole: false },
 				pictureData(shape, placing),
 			);
 		}
@@ -331,7 +374,14 @@ function stepsOf(gpu: Gpu, shapes: DrawShape[], scale: number) {
 
 		if (hasBox(shape)) {
 			add(
-				{ layer, bounds: reachOf(shape), picture: null, group: null, box: true },
+				{
+					layer,
+					bounds: reachOf(shape),
+					picture: null,
+					group: null,
+					box: true,
+					hole: shape.hole,
+				},
 				boxData(shape),
 			);
 		}
@@ -352,13 +402,21 @@ function stepsOf(gpu: Gpu, shapes: DrawShape[], scale: number) {
 		const plain = { mode: FIT.label, tint: null, radii: SQUARE };
 
 		add(
-			{ layer, bounds: reachOf(shape), picture: null, group: label.group, box: false },
+			{
+				layer,
+				bounds: reachOf(shape),
+				picture: null,
+				group: label.group,
+				box: false,
+				hole: false,
+			},
 			pictureData(shape, { ...plain, frame: [x, y, ...label.size], uv: label.uv }),
 		);
 
-		for (const { uri, frame } of label.images) {
+		for (const { uri, tint, frame } of label.images) {
 			addPicture(shape, uri, {
 				...plain,
+				tint,
 				frame: shifted(frame, [x, y]),
 				uv: WHOLE,
 				mode: FIT.contain,
@@ -367,6 +425,14 @@ function stepsOf(gpu: Gpu, shapes: DrawShape[], scale: number) {
 	}
 
 	return { steps, boxes, images };
+}
+
+/**
+ * Paints a canvas right away, so its picture can be copied in the same task.
+ * @param canvas A canvas a painter draws on.
+ */
+export function paintNow(canvas: HTMLCanvasElement) {
+	painters.get(canvas)?.();
 }
 
 /**
@@ -388,6 +454,9 @@ export async function createGpuPainter(canvas: HTMLCanvasElement): Promise<GpuPa
 	const { device } = gpu;
 	let scene: Scene | undefined;
 	let scheduled = 0;
+	let resting = false;
+	let stale = false;
+	let nextFrame: ReturnType<typeof setTimeout> | undefined;
 
 	context.configure({ device, format: gpu.format, alphaMode: 'premultiplied' });
 
@@ -461,8 +530,10 @@ export async function createGpuPainter(canvas: HTMLCanvasElement): Promise<GpuPa
 				Math.min(canvas.height, Math.ceil((y + clipHeight) * scale)) - top,
 			] as const;
 		});
+		const now = performance.now();
+		let due = Infinity;
 		let layer = -1;
-		let box: boolean | undefined;
+		let pipeline: GPURenderPipeline | undefined;
 
 		pass.setBindGroup(1, scene.content);
 
@@ -481,9 +552,18 @@ export async function createGpuPainter(canvas: HTMLCanvasElement): Promise<GpuPa
 				continue;
 			}
 
-			if (box !== step.box) {
-				box = step.box;
-				pass.setPipeline(box ? gpu!.shapePipeline : gpu!.imagePipeline);
+			const moving = step.picture ? gpu!.moving.get(step.picture) : undefined;
+
+			if (moving) {
+				due = Math.min(due, moving.tick(now));
+			}
+
+			const wanted = step.hole ? gpu!.holePipeline : gpu!.shapePipeline;
+			const next = step.box ? wanted : gpu!.imagePipeline;
+
+			if (pipeline !== next) {
+				pipeline = next;
+				pass.setPipeline(next);
 			}
 
 			if (layer !== step.layer) {
@@ -501,13 +581,34 @@ export async function createGpuPainter(canvas: HTMLCanvasElement): Promise<GpuPa
 
 		pass.end();
 		device.queue.submit([encoder.finish()]);
+		clearTimeout(nextFrame);
+
+		if (!resting && due > now && due < Infinity) {
+			nextFrame = setTimeout(schedule, due - now);
+		}
 	}
 
 	function schedule() {
-		scheduled ||= requestAnimationFrame(paint);
+		if (resting) {
+			stale = true;
+		} else {
+			scheduled ||= requestAnimationFrame(paint);
+		}
 	}
 
-	function load(drawing: Drawing, width: number, height: number) {
+	function rest(next: boolean) {
+		resting = next;
+
+		if (resting) {
+			clearTimeout(nextFrame);
+			stale = true;
+		} else if (stale) {
+			stale = false;
+			schedule();
+		}
+	}
+
+	function load(drawing: Drawing, width: number, height: number, offsets: Offset[]) {
 		const scale = window.devicePixelRatio || 1;
 		const pixelWidth = Math.max(1, Math.ceil(width * scale));
 		const pixelHeight = Math.max(1, Math.ceil(height * scale));
@@ -536,7 +637,7 @@ export async function createGpuPainter(canvas: HTMLCanvasElement): Promise<GpuPa
 			width,
 			height,
 			scale,
-			offsets: drawing.scrollers.map((scroller) => scroller.offset),
+			offsets,
 			steps,
 			shapes,
 			images: pictures,
@@ -571,7 +672,8 @@ export async function createGpuPainter(canvas: HTMLCanvasElement): Promise<GpuPa
 			}
 		}
 
-		schedule();
+		cancelAnimationFrame(scheduled);
+		paint();
 	}
 
 	function scroll(offsets: Offset[]) {
@@ -585,18 +687,22 @@ export async function createGpuPainter(canvas: HTMLCanvasElement): Promise<GpuPa
 		if (scene) {
 			const { drawing, width, height, offsets } = scene;
 
-			load(drawing, width, height);
-			scroll(offsets);
+			load(drawing, width, height, offsets);
 		}
 	}
 
 	reloads.add(reload);
+	repaints.add(schedule);
 
 	function destroy() {
 		reloads.delete(reload);
+		repaints.delete(schedule);
+		clearTimeout(nextFrame);
 		cancelAnimationFrame(scheduled);
 		release();
 	}
 
-	return { load, scroll, destroy };
+	painters.set(canvas, paint);
+
+	return { load, scroll, rest, destroy };
 }

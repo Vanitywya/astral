@@ -1,5 +1,5 @@
-use astral_layout::draw::{draw, parse_color};
-use astral_layout::{Request, layout};
+use astral_layout::draw::{draw, labels, parse_color};
+use astral_layout::{Request, Tree, layout};
 use serde_json::json;
 
 #[test]
@@ -21,7 +21,7 @@ fn shapes_sit_at_absolute_frames_and_skip_bare_views() {
             ] },
             { "kind": "view", "props": { "hidden": true, "background": "#ff0000ff" } },
         ] },
-        "texts": { "1.0": { "widths": [12.0], "line": 18.0 } },
+        "texts": { "1.0": { "pieces": [["word", 12.0, 0.0]], "line": 18.0 } },
     }))
     .expect("request");
     let shapes = draw(&request.tree, &layout(&request)).shapes;
@@ -101,7 +101,7 @@ fn styled_spans_become_runs() {
         ("center", Some(20.0))
     );
     assert_eq!(label.runs.len(), 3);
-    assert!(label.runs[1].bold);
+    assert_eq!(label.runs[1].weight, Some(700.0));
     assert_eq!(label.runs[1].color, Some([1.0, 0.0, 0.0, 1.0]));
     assert!(label.runs[2].monospace);
     assert!(label.runs[2].background.is_some());
@@ -353,10 +353,72 @@ fn a_field_draws_its_placeholder_or_value_inside_its_padding() {
 }
 
 #[test]
+fn a_label_keeps_its_padding_from_its_box() {
+    let drawing = drawn(json!({ "kind": "text", "props": {
+        "text": "Search", "padding": [4, 2, 4, 2], "background": "#ff0000ff", "width": 60, "height": 22,
+    } }));
+    let [behind, words] = &drawing.shapes[..] else {
+        panic!("a box and its words");
+    };
+
+    assert!(behind.label.is_none() && behind.frame[0] == 0.0);
+    assert!(words.label.is_some());
+    assert_eq!(words.frame, [4.0, 2.0, 52.0, 18.0]);
+}
+
+#[test]
+fn a_field_centres_its_line() {
+    let drawing = drawn(
+        json!({ "kind": "input", "props": { "height": 32, "padding": [0, 1, 0, 1], "placeholder": "Search", "fontSize": 16 } }),
+    );
+    let frame = drawing.shapes[0].frame;
+
+    assert_eq!((frame[1], frame[3]), (6.0, 25.0));
+}
+
+#[test]
 fn the_fade_over_a_strips_start_shows_only_once_it_scrolls() {
     let drawing = drawn(json!({ "kind": "stack", "props": {}, "children": [
         { "kind": "stack", "props": { "absolute": true, "gravity": "start", "width": 50, "height": 30, "worklet": {}, "backgroundGradient": ["#202024ff", 2_105_380] } },
     ] }));
 
     assert!(drawing.shapes.is_empty());
+}
+
+#[test]
+fn a_player_cuts_a_rounded_window_at_its_depth() {
+    let drawing = drawn(json!({ "kind": "stack", "props": {}, "children": [
+        { "kind": "player", "props": { "width": 80, "height": 40, "radius": 8, "uri": "a.mp4" } },
+        { "kind": "view", "props": { "absolute": true, "width": 20, "height": 20, "background": "#ff0000ff" } },
+    ] }));
+
+    assert!(drawing.shapes[0].hole && drawing.shapes[0].radii == [8.0; 4]);
+    assert!(!drawing.shapes[1].hole);
+}
+
+#[test]
+fn a_tag_chip_keeps_its_shape_picture_and_gaps() {
+    let tree: Tree = serde_json::from_value(json!({ "kind": "view", "children": [
+        { "kind": "text", "props": { "fontSize": 14, "firstLineIndent": 22, "spans": [
+            { "text": "", "bg": "#ffffff1a", "bgHeight": 14, "bgRadius": 3, "advance": 3.5 },
+            { "text": "", "bg": "#ffffff1a", "image": { "uri": "https://a/b.png", "size": 9.5 } },
+            { "text": "Tag", "scale": 0.75, "weight": 600, "italic": true },
+        ] } },
+    ] }))
+    .expect("tree");
+    let found = labels(&tree);
+    let label = &found["0"];
+
+    assert_eq!(label.indent, 22.0);
+    assert_eq!(label.runs[0].advance, Some(3.5));
+    assert_eq!(
+        label.runs[0].chip.as_ref().map(|chip| chip.radius),
+        Some(3.0)
+    );
+    assert!(label.runs[0].background.is_some());
+    assert_eq!(
+        label.runs[1].image.as_ref().and_then(|image| image.size),
+        Some(9.5)
+    );
+    assert!(label.runs[2].italic && label.runs[2].scale == 0.75);
 }

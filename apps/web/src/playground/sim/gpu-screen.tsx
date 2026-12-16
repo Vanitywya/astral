@@ -5,6 +5,7 @@ import {
 	phoenixDraw,
 	type DrawScroller,
 	type Drawing,
+	type PhoenixFrame,
 	type PhoenixFrames,
 	type PhoenixNode,
 } from '~/playground/engine/preview';
@@ -12,14 +13,24 @@ import {
 import type { Offset } from './gpu-layers';
 import { createGpuPainter, type GpuPainter } from './gpu-painter';
 import { GpuTargets } from './gpu-targets';
+import { GpuVideos } from './gpu-videos';
 
 type GpuScreenProps = {
+	scene: string | undefined;
 	tree: PhoenixNode;
 	frames: PhoenixFrames;
 	fallback: JSX.Element;
+	painted?: (scene: string | undefined) => void;
+	resting?: boolean;
 };
 
-type Drawn = { tree: PhoenixNode; drawing: Drawing; width: number; height: number };
+type Drawn = {
+	scene: string | undefined;
+	tree: PhoenixNode;
+	drawing: Drawing;
+	width: number;
+	height: number;
+};
 
 const SCROLL_EPSILON = 1;
 
@@ -28,6 +39,10 @@ function close(left: Offset, right: Offset): boolean {
 		Math.abs(left[0] - right[0]) <= SCROLL_EPSILON &&
 		Math.abs(left[1] - right[1]) <= SCROLL_EPSILON
 	);
+}
+
+function extentOf([x, y, width, height]: PhoenixFrame) {
+	return { width: x + width, height: y + height };
 }
 
 function withoutFields(drawing: Drawing, edited: ReadonlySet<string>): Drawing {
@@ -60,6 +75,7 @@ export function GpuScreen(props: GpuScreenProps) {
 	const [failed, setFailed] = createSignal(false);
 	const [drawn, setDrawn] = createSignal<Drawn>();
 	const [editing, setEditing] = createSignal<ReadonlySet<string>>(new Set<string>());
+	const [offsets, setOffsets] = createSignal<Offset[]>([]);
 	const elements = new Map<string, HTMLElement>();
 	const moved = new Map<string, Offset>();
 	let disposed = false;
@@ -89,8 +105,8 @@ export function GpuScreen(props: GpuScreenProps) {
 	});
 
 	createEffect(
-		() => [props.tree, props.frames] as const,
-		([tree, frames]) => {
+		() => [props.scene, props.tree, props.frames] as const,
+		([scene, tree, frames]) => {
 			const screen = frames[''];
 
 			if (!screen) {
@@ -105,7 +121,12 @@ export function GpuScreen(props: GpuScreenProps) {
 						return;
 					}
 
-					setDrawn({ tree, drawing, width: screen[2], height: screen[3] });
+					if (drawn()?.scene !== scene) {
+						moved.clear();
+						setEditing(new Set<string>());
+					}
+
+					setDrawn({ scene, tree, drawing, ...extentOf(screen) });
 					flush();
 				})
 				.catch(() => setFailed(true));
@@ -122,9 +143,18 @@ export function GpuScreen(props: GpuScreenProps) {
 			const { scrollers } = shown.drawing;
 
 			scrollers.forEach(settle);
-			gpu.load(withoutFields(shown.drawing, edited), shown.width, shown.height);
-			gpu.scroll(scrollers.map(offsetOf));
+
+			const resting = scrollers.map(offsetOf);
+
+			gpu.load(withoutFields(shown.drawing, edited), shown.width, shown.height, resting);
+			setOffsets(resting);
+			props.painted?.(shown.scene);
 		},
+	);
+
+	createEffect(
+		() => [painter(), props.resting === true] as const,
+		([gpu, resting]) => gpu?.rest(resting),
 	);
 
 	function edit(path: string, active: boolean) {
@@ -160,10 +190,10 @@ export function GpuScreen(props: GpuScreenProps) {
 
 	function scrolled() {
 		const scrollers = drawn()?.drawing.scrollers ?? [];
-		const offsets = scrollers.map(offsetOf);
+		const current = scrollers.map(offsetOf);
 
 		scrollers.forEach((scroller, index) => {
-			const offset = offsets[index]!;
+			const offset = current[index]!;
 
 			if (close(offset, scroller.offset)) {
 				moved.delete(scroller.path);
@@ -171,7 +201,8 @@ export function GpuScreen(props: GpuScreenProps) {
 				moved.set(scroller.path, offset);
 			}
 		});
-		painter()?.scroll(offsets);
+		painter()?.scroll(current);
+		setOffsets(current);
 	}
 
 	function onWheel(event: WheelEvent & { currentTarget: HTMLElement }) {
@@ -204,16 +235,33 @@ export function GpuScreen(props: GpuScreenProps) {
 	const size = () => {
 		const screen = props.frames[''];
 
-		return screen ? `width:${screen[2]}px;height:${screen[3]}px` : '';
+		if (!screen) {
+			return '';
+		}
+
+		const { width, height } = extentOf(screen);
+
+		return `width:${width}px;height:${height}px`;
 	};
 
 	return (
 		<Show when={!failed()} fallback={props.fallback}>
 			<div class='phoenix-gpu-screen' style={size()} onWheel={onWheel}>
+				<Show when={drawn()}>
+					{(shown) => (
+						<GpuVideos
+							tree={shown().tree}
+							drawing={shown().drawing}
+							offsets={offsets()}
+							resting={props.resting === true}
+						/>
+					)}
+				</Show>
 				<canvas class='phoenix-gpu' ref={setCanvas} style={`${size()};display:block`} />
 				<Show when={drawn()}>
 					{(shown) => (
 						<GpuTargets
+							scene={shown().scene}
 							tree={shown().tree}
 							drawing={shown().drawing}
 							scroller={null}

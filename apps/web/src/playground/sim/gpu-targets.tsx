@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createEffect, createMemo } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, untrack } from 'solid-js';
 
 import type {
 	DrawScroller,
@@ -10,13 +10,14 @@ import type {
 
 import { LottieView } from './lottie-view';
 import { rememberNode } from './phoenix-inspector';
-import { pictureSource, visibleChildren } from './phoenix-style';
+import { nodeAt, pictureSource } from './phoenix-style';
 import { RiveView } from './rive-view';
 
 /** Where a drawn text field reports that it shows its own text, or leaves it to the canvas again. */
 export type EditField = (path: string, editing: boolean) => void;
 
 type GpuTargetsProps = {
+	scene: string | undefined;
 	tree: PhoenixNode;
 	drawing: Drawing;
 	scroller: number | null;
@@ -31,20 +32,6 @@ type Item =
 
 const MEDIA_STYLE = 'position:absolute;inset:0;width:100%;height:100%';
 
-function nodeAt(tree: PhoenixNode, path: string): PhoenixNode | undefined {
-	if (!path) {
-		return tree;
-	}
-
-	let node: PhoenixNode | undefined = tree;
-
-	for (const step of path.split('.')) {
-		node = node && visibleChildren(node)[Number(step)];
-	}
-
-	return node;
-}
-
 function textProp(node: PhoenixNode | undefined, key: string): string | undefined {
 	const value = node?.props[key];
 
@@ -58,27 +45,32 @@ function placed([x, y, width, height]: PhoenixFrame): string {
 function inputStyle(target: DrawTarget, node: PhoenixNode | undefined): string {
 	const size = node?.props.fontSize;
 	const font = typeof size === 'number' ? `;font-size:${size}px` : '';
+	const weight = node?.props.fontWeight;
+	const thickness = typeof weight === 'number' ? `;font-weight:${weight}` : '';
 	const color = textProp(node, 'color');
-
 	const padding = node?.props.padding;
 	const inset = Array.isArray(padding)
 		? `;padding:${[1, 2, 3, 0].map((edge) => `${Number(padding[edge] ?? 0)}px`).join(' ')}`
 		: '';
 
-	return `${placed(target.frame)}${font}${inset}${color ? `;color:${color}` : ''};--placeholder:${textProp(node, 'placeholderColor') ?? 'currentColor'}`;
+	return `${placed(target.frame)}${font}${thickness}${inset}${color ? `;color:${color}` : ''};--placeholder:${textProp(node, 'placeholderColor') ?? 'currentColor'}`;
 }
 
 function spacerStyle({ viewport, max }: DrawScroller): string {
 	return `position:relative;width:${viewport[2] + max[0]}px;height:${viewport[3] + max[1]}px`;
 }
 
-function itemsIn(drawing: Drawing, holder: number | null): Item[] {
+function nameOf({ input, id, path }: DrawTarget): string {
+	return input && id ? `field:${id}` : `target:${path}`;
+}
+
+function itemsIn(scene: string | undefined, drawing: Drawing, holder: number | null): Item[] {
 	const targets = drawing.targets
 		.filter((target) => target.scroller === holder)
-		.map((target) => ({ key: `target:${target.path}`, order: target.order, target }));
+		.map((target) => ({ key: `${scene}:${nameOf(target)}`, order: target.order, target }));
 	const scrollers = drawing.scrollers
 		.map((scroller, index) => ({
-			key: `scroller:${scroller.path}`,
+			key: `${scene}:scroller:${scroller.path}`,
 			order: scroller.order,
 			scroller,
 			index,
@@ -101,19 +93,6 @@ function GpuMedia(props: { node: PhoenixNode; style: string }) {
 			<Match when={props.node.kind === 'rive'}>
 				<RiveView props={props.node.props} style={props.style} />
 			</Match>
-			<Match when={pictureSource(props.node)}>
-				{(source) => (
-					<video
-						class='phoenix-player'
-						src={source()}
-						style={`${props.style};object-fit:cover`}
-						autoplay
-						loop={props.node.props.loop !== false}
-						playsinline
-						muted={props.node.props.muted !== false}
-					/>
-				)}
-			</Match>
 		</Switch>
 	);
 }
@@ -121,10 +100,18 @@ function GpuMedia(props: { node: PhoenixNode; style: string }) {
 function GpuTarget(props: { tree: PhoenixNode; target: DrawTarget; edit: EditField }) {
 	const node = createMemo(() => nodeAt(props.tree, props.target.path));
 	const id = () => props.target.id ?? undefined;
+	const value = createMemo(() => textProp(node(), 'value') ?? '');
 	let element: Element | undefined;
+
+	function fill(text: string) {
+		if (element instanceof HTMLInputElement) {
+			element.value = text;
+		}
+	}
 
 	function remember(mounted: Element) {
 		element = mounted;
+		fill(untrack(value));
 
 		const drawn = node();
 
@@ -138,6 +125,16 @@ function GpuTarget(props: { tree: PhoenixNode; target: DrawTarget; edit: EditFie
 		props.edit(props.target.path, editing);
 	}
 
+	createEffect(
+		() => props.target.path,
+		(path, previous) => {
+			if (previous !== undefined && element?.hasAttribute('data-editing')) {
+				props.edit(previous, false);
+				props.edit(path, true);
+			}
+		},
+	);
+	createEffect(value, fill);
 	createEffect(node, (drawn) => {
 		if (element && drawn) {
 			rememberNode(element, drawn);
@@ -163,14 +160,10 @@ function GpuTarget(props: { tree: PhoenixNode; target: DrawTarget; edit: EditFie
 					style={inputStyle(props.target, node())}
 					data-phoenix-id={id()}
 					ref={remember}
-					value={textProp(node(), 'value') ?? ''}
 					placeholder={textProp(node(), 'placeholder')}
 					onFocus={(event) => edit(event.currentTarget, true)}
 					onBlur={({ currentTarget }) =>
-						edit(
-							currentTarget,
-							currentTarget.value !== (textProp(node(), 'value') ?? ''),
-						)
+						edit(currentTarget, currentTarget.value !== value())
 					}
 				/>
 			</Match>
@@ -191,14 +184,14 @@ function GpuTarget(props: { tree: PhoenixNode; target: DrawTarget; edit: EditFie
 }
 
 /**
- * Hit boxes, text fields and animated views (Lottie, Rive, video) laid over a WebGPU-drawn screen with the same
+ * Hit boxes, text fields and animated views (Lottie, Rive) laid over a WebGPU-drawn screen with the same
  * `data-phoenix-id` the DOM view uses, so overlays find presses and typing the same way in both modes.
  * Each scroller is a really scrollable element holding its own targets, so the browser moves them.
  * @param props The drawn tree, core's drawing, which scroller to fill and where to report scrolling.
  * @returns The targets, placed over the canvas.
  */
 export function GpuTargets(props: GpuTargetsProps) {
-	const items = createMemo(() => itemsIn(props.drawing, props.scroller));
+	const items = createMemo(() => itemsIn(props.scene, props.drawing, props.scroller));
 
 	return (
 		<For each={items()} keyed={(item) => item.key}>

@@ -1,19 +1,29 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { DrawLabel, DrawRun } from '~/playground/engine/preview';
-import { lineStart, wrapRuns } from '~/playground/sim/label-runs';
+import { lineStart, measuredText, wrapRuns } from '~/playground/sim/label-runs';
 
 const plain: DrawRun = {
 	text: '',
 	color: null,
-	bold: false,
+	weight: null,
+	scale: 1,
+	italic: false,
+	underline: false,
+	strike: false,
 	monospace: false,
 	background: null,
+	chip: null,
+	advance: null,
 	image: null,
 };
 const measure = (text: string) => text.length * 10;
 
-function labelOf(runs: Partial<DrawRun>[], align = 'left'): DrawLabel {
+function labelOf(
+	runs: Partial<DrawRun>[],
+	align = 'left',
+	maxLines: number | null = null,
+): DrawLabel {
 	const full = runs.map((run) => ({ ...plain, ...run }));
 
 	return {
@@ -23,6 +33,8 @@ function labelOf(runs: Partial<DrawRun>[], align = 'left'): DrawLabel {
 		size: 16,
 		weight: 400,
 		line_height: null,
+		max_lines: maxLines,
+		indent: 0,
 		align,
 	};
 }
@@ -38,17 +50,35 @@ describe('wrapRuns', () => {
 		expect(lines[0]?.width).toBe(70);
 	});
 
+	test('breaks inside a word wider than the line', () => {
+		const lines = wrapRuns(labelOf([{ text: 'go abcdefgh' }]), 50, measure);
+
+		expect(lines.map((line) => line.pieces.map((piece) => piece.text).join(''))).toEqual([
+			'go',
+			'abcde',
+			'fgh',
+		]);
+	});
+
+	test('ends in an ellipsis at the line limit', () => {
+		const lines = wrapRuns(labelOf([{ text: 'one two three' }], 'left', 1), 100, measure);
+
+		expect(lines.map((line) => line.pieces.map((piece) => piece.text).join(''))).toEqual([
+			'one two t…',
+		]);
+	});
+
 	test('keeps runs apart and honours newlines', () => {
 		const lines = wrapRuns(
-			labelOf([{ text: 'a ' }, { text: 'b', bold: true }, { text: '\nc' }]),
+			labelOf([{ text: 'a ' }, { text: 'b', weight: 700 }, { text: '\nc' }]),
 			200,
 			measure,
 		);
 
 		expect(lines).toHaveLength(2);
-		expect(lines[0]?.pieces.map((piece) => [piece.text, piece.x, piece.run.bold])).toEqual([
-			['a ', 0, false],
-			['b', 20, true],
+		expect(lines[0]?.pieces.map((piece) => [piece.text, piece.x, piece.run.weight])).toEqual([
+			['a ', 0, null],
+			['b', 20, 700],
 		]);
 		expect(lines[1]?.pieces[0]?.text).toBe('c');
 	});
@@ -59,5 +89,39 @@ describe('wrapRuns', () => {
 
 		expect(lineStart(label, line!, 100)).toBe(35);
 		expect(lineStart({ ...label, align: 'right' }, line!, 100)).toBe(70);
+	});
+
+	test('indents the first line and grows a line with its picture', () => {
+		const image = { uri: 'https://a/b.png', size: 48, tint: null };
+		const label = { ...labelOf([{ text: 'one ' }, { image }, { text: ' two' }]), indent: 30 };
+		const lines = wrapRuns(label, 100, measure);
+
+		expect(lines.map(({ height, pieces }) => [height, pieces[0]?.x])).toEqual([
+			[20, 30],
+			[48, 0],
+		]);
+		expect(measuredText(label, measure).pieces).toEqual([
+			['word', 30, 0],
+			['space', 10, 0],
+			['word', 48, 48],
+			['space', 10, 0],
+			['word', 30, 0],
+		]);
+	});
+
+	test('keeps the parts of a tag chip on one line', () => {
+		const chip = { height: 14, radius: 3 };
+		const lines = wrapRuns(
+			labelOf([
+				{ text: 'name ' },
+				{ chip, advance: 4 },
+				{ chip, text: 'TAG' },
+				{ chip, advance: 4 },
+			]),
+			70,
+			measure,
+		);
+
+		expect(lines.map((line) => line.pieces.length)).toEqual([1, 3]);
 	});
 });

@@ -1,0 +1,449 @@
+use crate::answer;
+use crate::clock::Clock;
+use crate::guard;
+use crate::ink;
+use crate::message::{intro, rows};
+use crate::myself;
+use crate::node::{Node, Prop, Writer};
+use crate::server::{channel_icon, channel_rows, grouped, members, rail_item};
+use crate::snapshot::{Channel, Message, Snapshot, View};
+use crate::text::Writing;
+use serde_json::Value;
+
+const FIRST_NODE: i32 = 1_500_000_000;
+const FALLBACK_CHANNEL: &str = "chat";
+const VOICE_BUTTON: &str = "Record Voice Message";
+const SEND_BUTTON: &str = "send";
+const SEND_SIZE: f64 = 36.0;
+pub const ME: &str = "me";
+
+fn children(tree: &Value) -> impl Iterator<Item = &Value> {
+    tree["children"].as_array().into_iter().flatten()
+}
+
+fn id_of(tree: &Value) -> Option<i32> {
+    i32::try_from(tree["id"].as_i64()?).ok()
+}
+
+fn prop<'a>(tree: &'a Value, name: &str) -> &'a str {
+    tree["props"][name].as_str().unwrap_or_default()
+}
+
+fn find_all<'a>(tree: &'a Value, wanted: &dyn Fn(&Value) -> bool, found: &mut Vec<&'a Value>) {
+    if wanted(tree) {
+        found.push(tree);
+    }
+
+    for child in children(tree) {
+        find_all(child, wanted, found);
+    }
+}
+
+fn all<'a>(tree: &'a Value, wanted: &dyn Fn(&Value) -> bool) -> Vec<&'a Value> {
+    let mut found = Vec::new();
+    find_all(tree, wanted, &mut found);
+    found
+}
+
+fn named<'a>(tree: &'a Value, id: &str) -> Option<&'a Value> {
+    all(tree, &|node| prop(node, "accessibilityId") == id)
+        .first()
+        .copied()
+}
+
+fn of_kind<'a>(tree: &'a Value, kind: &str) -> Vec<&'a Value> {
+    all(tree, &|node| node["kind"] == kind)
+}
+
+struct Composer<'a> {
+    writer: Writer<'a>,
+    tree: &'a Value,
+    snapshot: &'a Snapshot,
+    view: &'a View,
+    touched: bool,
+}
+
+impl Composer<'_> {
+    fn update(&mut self, node: Option<&Value>, props: &[(&str, Prop)]) {
+        if let Some(id) = node.and_then(id_of) {
+            self.writer.update(id, props);
+            self.touched = true;
+        }
+    }
+
+    fn fill(&mut self, list: &Value, kept: Vec<i32>, rows: &[Node]) {
+        let Some(id) = id_of(list) else {
+            return;
+        };
+        let mut shown = kept;
+
+        for row in rows {
+            shown.push(self.writer.create(row));
+        }
+
+        self.writer.children(id, &shown);
+        self.writer.update(
+            id,
+            &[
+                (
+                    "count",
+                    i32::try_from(shown.len()).unwrap_or_default().into(),
+                ),
+                ("first", 0.into()),
+            ],
+        );
+        self.touched = true;
+    }
+
+    fn messages(&self) -> Vec<Message> {
+        let mut messages = self
+            .snapshot
+            .messages
+            .get(&self.view.channel)
+            .cloned()
+            .unwrap_or_default();
+
+        for sent in &self.view.sent {
+            if sent.channel != self.view.channel {
+                continue;
+            }
+
+            let reply = messages
+                .iter()
+                .find(|message| Some(&message.id) == sent.reply.as_ref())
+                .map(Message::quoted);
+
+            messages.push(Message {
+                id: sent.id.clone(),
+                author: ME.to_owned(),
+                content: sent.content.clone(),
+                reply,
+                ..Message::default()
+            });
+        }
+
+        messages
+    }
+
+    fn myself(&mut self) {
+        let Some(me) = &self.view.me else {
+            return;
+        };
+
+        for (node, props) in myself::changes(self.tree, me) {
+            self.update(Some(node), &props);
+        }
+    }
+
+    fn chat(&mut self) {
+        let tree = self.tree;
+        let Some(body) = named(tree, "chat-body") else {
+            return;
+        };
+        let lists = of_kind(body, "list");
+        let Some(list) = lists.first() else {
+            return;
+        };
+        let writing = Writing {
+            snapshot: self.snapshot,
+            me: self.view.me.as_ref().map(|me| &me.person),
+            clock: Clock {
+                now_ms: self.view.now_ms,
+                offset_minutes: self.view.offset_minutes,
+            },
+        };
+        let start = self
+            .snapshot
+            .channel(&self.view.channel)
+            .filter(|channel| self.snapshot.complete.contains(&channel.id))
+            .map(intro);
+        let messages = self.messages();
+        let replying = self.view.replying.as_deref();
+        let answered = messages
+            .iter()
+            .find(|message| Some(message.id.as_str()) == replying)
+            .map(|message| writing.person(&message.author).name);
+        let rows: Vec<Node> = start
+            .into_iter()
+            .chain(rows(&messages, &writing, replying))
+            .collect();
+
+        self.fill(list, Vec::new(), &rows);
+        self.chat_header();
+        self.input();
+
+        if let Some(name) = answered {
+            self.reply_bar(&name);
+        }
+    }
+
+    fn reply_bar(&mut self, name: &str) {
+        let tree = self.tree;
+        let holders = all(tree, &|node| {
+            children(node).any(|child| prop(child, "accessibilityId") == "composer-controls-frame")
+        });
+        let Some((holder, id)) = holders.first().and_then(|node| Some((*node, id_of(node)?)))
+        else {
+            return;
+        };
+        let shown: Vec<i32> = answer::bar(name)
+            .iter()
+            .map(|part| self.writer.create(part))
+            .chain(children(holder).filter_map(id_of))
+            .collect();
+
+        self.writer.children(id, &shown);
+        self.touched = true;
+    }
+
+    fn chat_header(&mut self) {
+        let tree = self.tree;
+        let (Some(header), Some(channel)) = (
+            named(tree, "dm.header"),
+            self.snapshot.channel(&self.view.channel),
+        ) else {
+            return;
+        };
+        let texts = of_kind(header, "text");
+        let images = of_kind(header, "image");
+
+        self.update(
+            Some(header),
+            &[(
+                "accessibilityLabel",
+                format!("{}, Member List", channel.name).into(),
+            )],
+        );
+        self.update(
+            texts.first().copied(),
+            &[
+                ("text", channel.name.clone().into()),
+                (
+                    "accessibilityLabel",
+                    format!("{} (channel)", channel.name).into(),
+                ),
+            ],
+        );
+        self.update(
+            images.first().copied(),
+            &[("uri", format!("res://{}", channel_icon(channel)).into())],
+        );
+        self.update(
+            texts.get(1).copied(),
+            &[(
+                "text",
+                format!("{} Online", grouped(self.snapshot.server.online)).into(),
+            )],
+        );
+    }
+
+    fn input(&mut self) {
+        let Some(channel) = self.snapshot.channel(&self.view.channel) else {
+            return;
+        };
+
+        if !channel.writable {
+            let card = self.guard(channel);
+            self.replace_composer(card);
+            return;
+        }
+
+        self.update(
+            named(self.tree, "composer"),
+            &[
+                ("placeholder", format!("Message #{}", channel.name).into()),
+                (
+                    "accessibilityLabel",
+                    format!("Compose Message, Text Channel {}", channel.name).into(),
+                ),
+            ],
+        );
+
+        if self.view.drafting {
+            self.send_button();
+        }
+    }
+
+    fn guard(&self, channel: &Channel) -> Node {
+        if channel.kind == "announcement" {
+            return guard::follow();
+        }
+
+        let next = opening_channel(self.snapshot)
+            .and_then(|id| self.snapshot.channel(id))
+            .unwrap_or(channel);
+
+        guard::done_reading(&next.id, &next.name)
+    }
+
+    fn replace_composer(&mut self, card: Node) {
+        let floating = named(self.tree, "composer-floating");
+        let Some(id) = floating.and_then(id_of) else {
+            return;
+        };
+        let shown: Vec<i32> = guard::floating(card)
+            .iter()
+            .map(|part| self.writer.create(part))
+            .collect();
+
+        self.writer.children(id, &shown);
+        self.update(floating, &[("padding", [0.0, 0.0, 0.0, 0.0].into())]);
+    }
+
+    fn send_button(&mut self) {
+        let Some(button) = named(self.tree, VOICE_BUTTON) else {
+            return;
+        };
+
+        self.update(
+            Some(button),
+            &[
+                ("accessibilityId", SEND_BUTTON.into()),
+                ("accessibilityLabel", "Send".into()),
+                ("background", ink::BLURPLE.into()),
+                ("width", SEND_SIZE.into()),
+                ("height", SEND_SIZE.into()),
+                ("radius", 8.0.into()),
+                ("on", Prop::List(vec!["press".into()])),
+            ],
+        );
+        self.update(
+            of_kind(button, "image").first().copied(),
+            &[
+                ("uri", "res://ic_mana_send_message".into()),
+                ("tint", ink::PRIMARY.into()),
+            ],
+        );
+    }
+
+    fn server_header(&mut self) {
+        let tree = self.tree;
+        let server = &self.snapshot.server;
+        let members = members(server);
+
+        for menu in all(tree, &|node| prop(node, "accessibilityId") == "guild.menu") {
+            let texts = of_kind(menu, "text");
+
+            self.update(
+                Some(menu),
+                &[(
+                    "accessibilityLabel",
+                    format!("{}, {members}, Community", server.name).into(),
+                )],
+            );
+            self.update(
+                texts.first().copied(),
+                &[("text", server.name.clone().into())],
+            );
+            self.update(texts.get(1).copied(), &[("text", members.clone().into())]);
+        }
+    }
+
+    fn channel_list(&mut self) {
+        let tree = self.tree;
+        let Some(list) = named(tree, "channel-list") else {
+            return;
+        };
+        let header = children(list)
+            .find(|row| named(row, "guild.menu").is_some())
+            .and_then(id_of);
+        let divider = children(list)
+            .find(|row| all(row, &|_| true).len() == 2 && of_kind(row, "text").is_empty())
+            .and_then(id_of);
+        let rows = channel_rows(self.snapshot, &self.view.channel);
+
+        self.fill(list, header.into_iter().chain(divider).collect(), &rows);
+    }
+
+    fn rail(&mut self) {
+        let tree = self.tree;
+        let rails = all(tree, &|node| {
+            node["kind"] == "list"
+                && children(node).any(|row| prop(row, "accessibilityId") == "navigation.messages")
+        });
+        let Some(rail) = rails.first() else {
+            return;
+        };
+        let Some(id) = id_of(rail) else {
+            return;
+        };
+        let in_messages = children(rail).any(|row| {
+            prop(row, "accessibilityId") == "navigation.messages"
+                && row["props"]["accessibilitySelected"] == true
+        });
+        let item = self
+            .writer
+            .create(&rail_item(&self.snapshot.server, !in_messages));
+        let mut shown = Vec::new();
+        let mut placed = false;
+
+        for row in children(rail) {
+            let is_divider = row["props"]["accessibilityLabel"].is_null();
+            let name = prop(row, "accessibilityId");
+            let kept = is_divider
+                || name == "navigation.messages"
+                || name == "navigation.add_server"
+                || prop(row, "accessibilityLabel") == "Favorites";
+
+            if !kept {
+                continue;
+            }
+
+            if name == "navigation.add_server" && !placed {
+                shown.push(item);
+                placed = true;
+            }
+
+            shown.extend(id_of(row));
+        }
+
+        if !placed {
+            shown.push(item);
+        }
+
+        self.writer.children(id, &shown);
+        self.touched = true;
+    }
+}
+
+pub fn opening_channel(snapshot: &Snapshot) -> Option<&str> {
+    let readable = |id: &str| snapshot.messages.contains_key(id);
+
+    snapshot
+        .channels
+        .iter()
+        .find(|channel| channel.name == FALLBACK_CHANNEL && readable(&channel.id))
+        .or_else(|| {
+            snapshot
+                .channels
+                .iter()
+                .find(|channel| readable(&channel.id))
+        })
+        .map(|channel| channel.id.as_str())
+}
+
+pub fn compose(
+    tree: &Value,
+    names: &[Option<String>],
+    snapshot: &Snapshot,
+    view: &View,
+) -> Option<Vec<u8>> {
+    let mut composer = Composer {
+        writer: Writer::new(names, FIRST_NODE),
+        tree,
+        snapshot,
+        view,
+        touched: false,
+    };
+
+    composer.myself();
+    composer.chat();
+    composer.server_header();
+    composer.channel_list();
+    composer.rail();
+
+    let touched = composer.touched;
+    let bytes = composer.writer.finish();
+
+    touched.then_some(bytes)
+}
