@@ -267,8 +267,8 @@ assert(type(switches.markNow) == "function" and command.name == "markallread")
 -- plugin registers each place it can occupy. Inside the divider, above its line, the list
 -- keeps the same rows in the same order (it matches taps to servers by their place among
 -- the rows).
-assert(#inserts == 6)
-for depth = 1, 6 do
+assert(#inserts == 7)
+for depth = 1, 7 do
 	assert(inserts[depth].selector.id == "navigation.messages")
 	assert(inserts[depth].selector.path == "^>" .. string.rep("+", depth), depth)
 end
@@ -287,6 +287,12 @@ assert(not square.fill and square.margin == nil)
 assert(inserts[1].build({ node = 27 }) == nil, "never inside a direct-message row")
 assert(inserts[2].build({ node = 31 }) == nil, "never inside a server row")
 assert(inserts[2].build({ node = 999 }) == nil and inserts[2].build({}) == nil)
+-- With Favorites on and a folder first: messages #25, Favorites #27, divider #29, folder #33.
+nodes[24].children = { 25, 27, 29, 33, 31 }
+nodes[33] = { id = 33, type = astral.PatchNodeType.Stack, parent = 24, children = { 34 } }
+assert(inserts[2].build({ node = 29 }) ~= nil, "the divider is found before a folder")
+assert(inserts[1].build({ node = 27 }) == nil, "never inside Favorites")
+assert(inserts[3].build({ node = 33 }) == nil, "never inside a folder")
 assert(square.width == 48 and square.height == 48 and square.radius == 16, "server icon sized")
 assert(square.action == "mark_all" and square.label == "BUTTON_LABEL")
 assert(square.children[1].icon == "res://ic_mana_double_checkmark")

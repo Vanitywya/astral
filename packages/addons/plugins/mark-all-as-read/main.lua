@@ -435,39 +435,36 @@ astral.settings.on_change("showButton", astral.ui.refresh)
 -- divider line, as in Vencord.
 --
 -- Discord's server list is a `list` whose rows are its children: the Messages row
--- ("navigation.messages", the same for everyone), rows for unread direct messages, the
+-- ("navigation.messages", the same for everyone), Favorites, rows for unread direct messages, the
 -- divider row, then one row per server. It matches a tap to a server by the server's place
 -- among those rows, so a row added before the servers makes every tap open the server above,
 -- and the Messages row has a fixed size, so nothing fits inside it. The button goes inside
 -- the divider row instead, above its line: the list keeps exactly the same rows in the same
--- order. Direct messages move the divider, so register the handful of paths it can take.
+-- order. Favorites and direct messages move the divider, so register the handful of paths it can take.
 local MESSAGES_ROW = "navigation.messages"
-local MAX_DM_ROWS = 5
+local MAX_ROWS_BETWEEN = 6
 local BUTTON_SIZE = 48
 local BUTTON_RADIUS = 16
 local BUTTON_BACKGROUND = 0xFF2B2D31
 local BUTTON_ICON = "res://ic_mana_double_checkmark"
 local BUTTON_ICON_SIZE = 24
 
--- Only into the divider: the no-id row immediately before the first server row. Unread DM
--- rows have no id too, so their shape alone is not enough.
+-- Only into the divider: the first row that is a plain view without an id. Favorites, unread
+-- direct messages and folders have no id either, but they are stacks.
 local fn is_divider(target)
 	if type(target) ~= "table" or target.node == nil then
 		return false
 	end
 	local node = astral.ui.node(target.node)
-	if type(node) ~= "table" or (node.identifier ~= nil and node.identifier ~= "") then
-		return false
-	end
-	local parent = type(node.parent) == "number" and astral.ui.node(node.parent) or nil
+	local parent = type(node?.parent) == "number" and astral.ui.node(node.parent) or nil
 	if type(parent?.children) ~= "table" then
 		return false
 	end
-	for index, child in ipairs(parent.children) do
-		if child == node.id then
-			local identifier = astral.ui.node(parent.children[index + 1])?.identifier
-			return identifier == "navigation.add_server"
-				or (type(identifier) == "string" and identifier:match("^navigation%.server:") ~= nil)
+	for _, id in ipairs(parent.children) do
+		local row = astral.ui.node(id)
+		local unnamed = row ~= nil and (row.identifier == nil or row.identifier == "")
+		if unnamed and row.type == astral.PatchNodeType.View then
+			return id == node.id
 		end
 	end
 	return false
@@ -511,7 +508,7 @@ local fn button_pressed(_node, action)
 	end
 end
 
-for depth = 1, MAX_DM_ROWS + 1 do
+for depth = 1, MAX_ROWS_BETWEEN + 1 do
 	astral.ui.insert({ id = MESSAGES_ROW, path = "^>" .. string.rep("+", depth) }, build_button, button_pressed)
 end
 
