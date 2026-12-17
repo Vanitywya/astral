@@ -2,7 +2,9 @@ use crate::clock::sent_at;
 use crate::ink;
 use crate::node::Prop;
 use crate::node::{Node, node};
-use crate::snapshot::{Channel, Embed, Message, Person, Picture, Reaction, Reply, ServerTag};
+use crate::snapshot::{
+    Channel, Embed, Message, Person, Picture, Reaction, Reply, ServerTag, Sticker,
+};
 use crate::text::{Writing, label};
 
 const GROUP_MS: i64 = 420_000;
@@ -21,6 +23,12 @@ const TITLE_LINES: i32 = 8;
 const EMBED_MEDIA_WIDTH: f64 = 277.0;
 const THUMBNAIL: f64 = 60.0;
 pub const DEFAULT_AVATAR: &str = "/discord-icons/default_avatar_0.png";
+const STICKER: f64 = 160.0;
+const STICKER_HOST: &str = "https://media.discordapp.net/stickers/";
+const LOTTIE_HOST: &str = "https://cdn.discordapp.com/stickers/";
+const APNG: u8 = 2;
+const LOTTIE: u8 = 3;
+const GIF: u8 = 4;
 const CDN_HOST: &str = "https://cdn.discordapp.com/attachments/";
 const PROXY_HOST: &str = "https://images-ext-";
 const MEDIA_HOST: &str = "https://media.discordapp.net/attachments/";
@@ -280,6 +288,38 @@ fn file(name: &str) -> Node {
         .with(label(name, 16.0, 500, 20.0, ink::LINK).set("shrink", true))
 }
 
+fn sticker(sticker: &Sticker) -> Node {
+    let id = &sticker.id;
+    let drawing = match sticker.format_type {
+        LOTTIE => node("lottie")
+            .set("uri", format!("{LOTTIE_HOST}{id}.json"))
+            .set("loop", true),
+        APNG => node("image").set("uri", format!("{STICKER_HOST}{id}.png?size=320")),
+        GIF => node("image").set("uri", format!("{STICKER_HOST}{id}.gif?size=320")),
+        _ => node("image").set(
+            "uri",
+            format!("{STICKER_HOST}{id}.webp?size=320&quality=lossless"),
+        ),
+    };
+
+    node("view")
+        .set("width", STICKER)
+        .set("height", STICKER)
+        .set("pressFeedback", "none")
+        .set("align", "stretch")
+        .set("role", "imagebutton")
+        .set("accessibilityLabel", "Sticker")
+        .set("accessibilityId", format!("sticker:{id}"))
+        .set("rowActionsTarget", true)
+        .on(&["press", "longPress"])
+        .with(
+            drawing
+                .set("width", STICKER)
+                .set("height", STICKER)
+                .set("scale", "fit"),
+        )
+}
+
 fn column(children: Vec<Node>) -> Node {
     node("view")
         .set("align", "stretch")
@@ -455,22 +495,23 @@ fn embed(embed: &Embed, writing: &Writing) -> Node {
                 .as_ref()
                 .map(|text| plain(text, 14.0, 600, ink::NORMAL)),
         )
-        .maybe(
-            embed
-                .title
-                .as_ref()
-                .map(|text| column(writing.embed(text, 700))),
-        )
+        .maybe(embed.title.as_ref().map(|text| match embed.url {
+            Some(_) => column(vec![
+                label(text.clone(), 16.0, 500, 22.0, ink::LINK).set("maxLines", TITLE_LINES),
+            ]),
+            None => column(writing.embed(text, 700)),
+        }))
         .maybe(
             embed
                 .description
                 .as_ref()
                 .map(|text| column(writing.embed(text, 400))),
         );
-    let thumbnail = embed
-        .thumbnail
-        .as_ref()
-        .map(|image| media(image, THUMBNAIL, THUMBNAIL, GIF_RADIUS));
+    let (large, small) = match embed.kind.as_str() {
+        "article" => (embed.image.as_ref().or(embed.thumbnail.as_ref()), None),
+        _ => (embed.image.as_ref(), embed.thumbnail.as_ref()),
+    };
+    let thumbnail = small.map(|image| media(image, THUMBNAIL, THUMBNAIL, GIF_RADIUS));
     let top = node("view")
         .set("align", "stretch")
         .set("direction", "row")
@@ -494,12 +535,7 @@ fn embed(embed: &Embed, writing: &Writing) -> Node {
         .set("gap", 8.0)
         .set("padding", [15.0, 15.0, 15.0, 15.0])
         .with(top)
-        .maybe(
-            embed
-                .image
-                .as_ref()
-                .map(|image| media(image, EMBED_MEDIA_WIDTH, GIF_HEIGHT, GIF_RADIUS)),
-        );
+        .maybe(large.map(|image| media(image, EMBED_MEDIA_WIDTH, GIF_HEIGHT, GIF_RADIUS)));
 
     node("stack")
         .set("background", ink::TILE)
@@ -783,6 +819,7 @@ fn extras(message: &Message, writing: &Writing) -> Option<Node> {
         .map(|image| media(image, MEDIA_WIDTH, IMAGE_HEIGHT, IMAGE_RADIUS))
         .chain(message.files.iter().map(|name| file(name)))
         .chain(message.embeds.iter().map(|shown| embed(shown, writing)))
+        .chain(message.stickers.iter().map(sticker))
         .collect();
     let reactions = (!message.reactions.is_empty()).then(|| {
         node("flow")
