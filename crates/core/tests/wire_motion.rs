@@ -2,7 +2,11 @@ use core::ffi::c_int;
 
 use astral_core::wire::format::find_words;
 use astral_core::wire::format::{MAX_SPANS, Span, wire_scan};
-use astral_core::wire::motion::{Motion, set_disabled, settle, wire_motion};
+use std::sync::Mutex;
+
+use astral_core::wire::motion::{
+    Motion, enabled, on_transitions_change, set_disabled, settle, wire_motion,
+};
 use astral_core::wire::out::Out;
 use astral_core::wire::properties::{property_named, resolve_names};
 
@@ -150,6 +154,30 @@ fn settle_makes_springs_critically_damped() {
 }
 
 #[test]
+fn settle_makes_kind_one_springs_critically_damped() {
+    let mut words = vec![0x1a, 1];
+    words.extend(bits(&[0.5, 280.0, 20.0, 0.0, 0.01, 2.0]));
+    assert!(settle(&mut words));
+
+    let settled: Vec<f32> = words[2..8]
+        .iter()
+        .map(|word| f32::from_bits(*word))
+        .collect();
+    let damping = 2.0 * (10000.0f32 * 0.5).sqrt();
+    assert_eq!(settled, vec![0.5, 10000.0, damping, 0.0, 0.01, 2.0]);
+}
+
+#[test]
+fn settle_skips_spring_lookalikes_without_the_trailer() {
+    let mut words = vec![0x1a, 1];
+    words.extend(bits(&[0.5, 280.0, 13.0, 0.0, 0.01, 3.0]));
+    let original = words.clone();
+
+    assert!(!settle(&mut words));
+    assert_eq!(words, original);
+}
+
+#[test]
 fn settle_leaves_programs_without_curves_alone() {
     let mut words = vec![0x15, 4, 5, u32::MAX, 0, 0x1e, 2, 7];
     assert!(!settle(&mut words));
@@ -205,4 +233,18 @@ fn turns_off_only_the_disabled_motion() {
     expected[6] = 0.0f32.to_bits();
     assert_eq!(settled, vec![(1, expected)]);
     set_disabled(&[]);
+
+    assert!(on_transitions_change(record_transitions));
+    set_disabled(&[Motion::Transitions]);
+    assert!(!enabled(Motion::Transitions));
+    assert_eq!(stage(&batch(fade, layout)), None);
+    set_disabled(&[Motion::Transitions, Motion::Fade]);
+    set_disabled(&[]);
+    assert_eq!(*TRANSITIONS.lock().expect("lock"), vec![true, false]);
+}
+
+static TRANSITIONS: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+fn record_transitions(off: bool) {
+    TRANSITIONS.lock().expect("lock").push(off);
 }

@@ -1,13 +1,26 @@
-import type { DrawLabel, DrawRun } from '~/playground/engine/preview';
+import type { DrawLabel, DrawRun, MeasuredText } from '~/playground/engine/preview';
 
-const LABEL_FONT = "'gg sans', 'Noto Sans', sans-serif";
+/** The fonts Discord's labels are drawn with. */
+export const LABEL_FONT = "'gg sans', 'Noto Sans', sans-serif";
 const MONOSPACE_FONT = "'Source Code Pro', ui-monospace, monospace";
-const BOLD_WEIGHT = 700;
 const LINE_SPACING = 1.25;
+const EMOJI_SCALE = 1.25;
+const ELLIPSIS = '…';
+const FIT_SLACK = 0.5;
+const INSIDE_WORD = /(?<=[/?])(?=[\p{L}\p{N}])|(?<=\p{L}-)(?=\p{L})/u;
 
 export type PlacedPiece = { text: string; x: number; width: number; run: DrawRun };
 
-export type PlacedLine = { pieces: PlacedPiece[]; width: number };
+export type PlacedLine = { pieces: PlacedPiece[]; start: number; width: number; height: number };
+
+type Part = { text: string; width: number; run: DrawRun; opens?: boolean };
+
+type Token = {
+	kind: 'word' | 'space' | 'break';
+	parts: Part[];
+	width: number;
+	height: number;
+};
 
 type Measure = (text: string, run: DrawRun) => number;
 
@@ -18,9 +31,19 @@ type Measure = (text: string, run: DrawRun) => number;
  * @returns A CSS font shorthand.
  */
 export function runFont(label: DrawLabel, run: DrawRun): string {
-	const weight = run.bold ? Math.max(label.weight, BOLD_WEIGHT) : label.weight;
+	const style = run.italic ? 'italic ' : '';
+	const family = run.monospace ? MONOSPACE_FONT : LABEL_FONT;
 
-	return `${weight} ${label.size}px ${run.monospace ? MONOSPACE_FONT : LABEL_FONT}`;
+	return `${style}${run.weight ?? label.weight} ${label.size * run.scale}px ${family}`;
+}
+
+/**
+ * The canvas font a label's plain text is drawn in, which every run shares its baseline with.
+ * @param label The label.
+ * @returns A CSS font shorthand.
+ */
+export function labelFont(label: DrawLabel): string {
+	return `${label.weight} ${label.size}px ${LABEL_FONT}`;
 }
 
 /**
@@ -32,18 +55,89 @@ export function lineHeightOf(label: DrawLabel): number {
 	return label.line_height ?? label.size * LINE_SPACING;
 }
 
-function tokens(text: string): string[] {
-	return text.split(/(\n|\s+)/).filter(Boolean);
+function kindOf(text: string): Token['kind'] {
+	if (text === '\n') {
+		return 'break';
+	}
+
+	return /^\s+$/.test(text) ? 'space' : 'word';
 }
 
-function pushPiece(line: PlacedLine, text: string, width: number, run: DrawRun) {
+function partsOf(label: DrawLabel, run: DrawRun, measure: Measure): Part[] {
+	if (run.emoji) {
+		return [{ text: run.image ? '' : run.text, width: run.emoji.width, run, opens: true }];
+	}
+
+	if (run.image) {
+		return [{ text: '', width: run.image.size ?? label.size * EMOJI_SCALE, run }];
+	}
+
+	if (run.advance !== null) {
+		return [{ text: '', width: run.advance, run }];
+	}
+
+	return run.text
+		.split(/(\n|[^\S\n]+)/)
+		.filter(Boolean)
+		.flatMap((text) =>
+			text.split(INSIDE_WORD).map((part, index) => ({
+				text: part,
+				width: kindOf(part) === 'break' ? 0 : measure(part, run),
+				run,
+				opens: index > 0,
+			})),
+		);
+}
+
+function tokensOf(label: DrawLabel, measure: Measure): Token[] {
+	const tokens: Token[] = [];
+
+	for (const part of label.runs.flatMap((run) => partsOf(label, run, measure))) {
+		const { emoji, image } = part.run;
+		const kind = part.text && !emoji ? kindOf(part.text) : 'word';
+		const height = emoji?.size ?? (image ? part.width : 0);
+		const last = tokens.at(-1);
+
+		const joined =
+			kind === 'word' &&
+			last?.kind === 'word' &&
+			!part.opens &&
+			!last.parts.at(-1)!.run.emoji;
+
+		if (joined) {
+			last.parts.push(part);
+			last.width += part.width;
+			last.height = Math.max(last.height, height);
+		} else {
+			tokens.push({ kind, parts: [part], width: part.width, height });
+		}
+	}
+
+	return tokens;
+}
+
+/**
+ * Measures a label for Yoga, which wraps it as it is drawn.
+ * @param label The label.
+ * @param measure Measures a piece of text in a run's font.
+ * @returns The width of every word and gap, and the label's line height and first indent.
+ */
+export function measuredText(label: DrawLabel, measure: Measure): MeasuredText {
+	return {
+		pieces: tokensOf(label, measure).map(({ kind, width, height }) => [kind, width, height]),
+		line: lineHeightOf(label),
+		indent: label.indent,
+	};
+}
+
+function pushPiece(line: PlacedLine, { text, width, run }: Part) {
 	const last = line.pieces.at(-1);
 
-	if (last && last.run === run) {
+	if (last && last.run === run && text) {
 		last.text += text;
 		last.width += width;
 	} else {
-		line.pieces.push({ text, x: line.width, width, run });
+		line.pieces.push({ text, x: line.start + line.width, width, run });
 	}
 
 	line.width += width;
@@ -52,7 +146,7 @@ function pushPiece(line: PlacedLine, text: string, width: number, run: DrawRun) 
 function trimEnd(line: PlacedLine, measure: Measure) {
 	const last = line.pieces.at(-1);
 
-	if (!last) {
+	if (!last?.text || last.run.emoji) {
 		return;
 	}
 
@@ -61,60 +155,162 @@ function trimEnd(line: PlacedLine, measure: Measure) {
 	line.width -= last.width - width;
 	last.text = trimmed;
 	last.width = width;
+
+	if (!trimmed) {
+		line.pieces.pop();
+	}
 }
 
-/**
- * Wraps a label's runs into lines that fit a width, breaking between words.
- * @param label The label.
- * @param width The width to fit.
- * @param measure Measures a piece of text in a run's font.
- * @returns The lines, each piece placed from the line's start.
- */
-export function wrapRuns(label: DrawLabel, width: number, measure: Measure): PlacedLine[] {
-	const lines: PlacedLine[] = [{ pieces: [], width: 0 }];
+function fittingPart(text: string, width: number, run: DrawRun, measure: Measure): string {
+	const characters = [...text];
+	let low = 0;
+	let high = characters.length;
 
-	for (const run of label.runs) {
-		for (const token of tokens(run.text)) {
-			let line = lines.at(-1)!;
+	while (low < high) {
+		const middle = Math.ceil((low + high) / 2);
 
-			if (token === '\n') {
-				trimEnd(line, measure);
-				lines.push({ pieces: [], width: 0 });
-				continue;
-			}
-
-			const space = /^\s+$/.test(token);
-
-			if (space && line.pieces.length === 0) {
-				continue;
-			}
-
-			const tokenWidth = measure(token, run);
-
-			if (!space && line.width > 0 && line.width + tokenWidth > width + 0.5) {
-				trimEnd(line, measure);
-				line = { pieces: [], width: 0 };
-				lines.push(line);
-			}
-
-			pushPiece(line, token, tokenWidth, run);
+		if (measure(characters.slice(0, middle).join(''), run) <= width + FIT_SLACK) {
+			low = middle;
+		} else {
+			high = middle - 1;
 		}
 	}
 
-	trimEnd(lines.at(-1)!, measure);
+	return characters.slice(0, low).join('');
+}
 
-	return lines;
+function shortened(
+	{ start, height }: PlacedLine,
+	pieces: PlacedPiece[],
+	width: number,
+	measure: Measure,
+): PlacedLine {
+	const cut: PlacedLine = { pieces: [], start, width: 0, height };
+
+	for (const { text, width: pieceWidth, run } of pieces) {
+		const room = width - start - cut.width - measure(ELLIPSIS, run);
+
+		if (pieceWidth <= room) {
+			pushPiece(cut, { text, width: pieceWidth, run });
+			continue;
+		}
+
+		const part =
+			!run.emoji && text && fittingPart(text, room - FIT_SLACK, run, measure).trimEnd();
+		const ending = { ...run, emoji: null, image: null, advance: null };
+		const shown = `${part || ''}${ELLIPSIS}`;
+
+		pushPiece(cut, { text: shown, width: measure(shown, ending), run: ending });
+
+		return cut;
+	}
+
+	return cut;
 }
 
 /**
- * Where a line starts inside its box for the label's alignment.
+ * Wraps a label's runs into lines that fit a width, breaking between words, or inside one wider than a line.
+ * A line grows with the pictures in it. A label with a line limit ends in an ellipsis where its text is cut off.
+ * @param label The label.
+ * @param width The width to fit.
+ * @param measure Measures a piece of text in a run's font.
+ * @returns The lines, each piece placed from the label's left edge.
+ */
+export function wrapRuns(label: DrawLabel, width: number, measure: Measure): PlacedLine[] {
+	const height = lineHeightOf(label);
+	const emptyLine = (start = 0): PlacedLine => ({ pieces: [], start, width: 0, height });
+	const lines = [emptyLine(label.indent)];
+	const midWord = new Set<PlacedLine>();
+	const room = (line: PlacedLine) => width - line.start - line.width;
+
+	function addLine(): PlacedLine {
+		const line = emptyLine();
+
+		lines.push(line);
+
+		return line;
+	}
+
+	function addLongPart(part: Part) {
+		let line = lines.at(-1)!;
+		let rest = part;
+
+		while (rest.text && !rest.run.emoji && rest.width > room(line) + FIT_SLACK) {
+			const text = fittingPart(rest.text, room(line), rest.run, measure);
+
+			if (!text && line.width === 0) {
+				break;
+			}
+
+			if (text) {
+				pushPiece(line, { ...rest, text, width: measure(text, rest.run) });
+			}
+
+			line = addLine();
+			midWord.add(line);
+
+			const left = rest.text.slice(text.length);
+			rest = { ...rest, text: left, width: measure(left, rest.run) };
+		}
+
+		pushPiece(line, rest);
+	}
+
+	for (const token of tokensOf(label, measure)) {
+		let line = lines.at(-1)!;
+
+		if (token.kind === 'break') {
+			trimEnd(line, measure);
+			addLine();
+			continue;
+		}
+
+		if (token.kind === 'space') {
+			if (line.width > 0 || lines.length === 1) {
+				token.parts.forEach((part) => pushPiece(line, part));
+			}
+
+			continue;
+		}
+
+		if (line.start + line.width > 0 && token.width > room(line) + FIT_SLACK) {
+			trimEnd(line, measure);
+			line = addLine();
+		}
+
+		line.height = Math.max(line.height, token.height);
+		token.parts.forEach(addLongPart);
+	}
+
+	if (lines.length > 1) {
+		trimEnd(lines.at(-1)!, measure);
+	}
+
+	const limit = label.max_lines ?? lines.length;
+	const last = lines[limit - 1];
+	const cut = lines[limit];
+
+	if (!last || !cut) {
+		return lines;
+	}
+
+	const run = cut.pieces[0]?.run ?? last.pieces.at(-1)?.run;
+	const gap =
+		run && !midWord.has(cut) ? [{ text: ' ', x: 0, width: measure(' ', run), run }] : [];
+	const ending = shortened(last, [...last.pieces, ...gap, ...cut.pieces], width, measure);
+
+	return [...lines.slice(0, limit - 1), ending];
+}
+
+/**
+ * How far a line moves inside its box for the label's alignment.
  * @param label The label.
  * @param line The line.
  * @param width The box width.
  * @returns The x offset.
  */
 export function lineStart(label: DrawLabel, line: PlacedLine, width: number): number {
-	const free = Math.max(0, width - line.width);
+	const free = Math.max(0, width - line.start - line.width);
 
 	if (label.align === 'center') {
 		return free / 2;

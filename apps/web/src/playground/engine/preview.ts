@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from '~/server/sync';
+import type { CloudProfile } from '~/playground/workspace/cloud';
 import type { Problem } from './tools';
 
 import type { PreviewFile, PreviewMessage, PreviewRequest } from './preview-worker';
@@ -17,7 +18,9 @@ export type PhoenixFrame = [x: number, y: number, width: number, height: number]
 
 export type PhoenixFrames = Record<string, PhoenixFrame>;
 
-export type MeasuredText = { widths: number[]; line: number };
+export type MeasuredPiece = [kind: 'word' | 'space' | 'break', width: number, height: number];
+
+export type MeasuredText = { pieces: MeasuredPiece[]; line: number; indent: number };
 
 export type WireReplay = { batches: number; tree: PhoenixNode | null };
 
@@ -45,7 +48,31 @@ export type CapturedScreen = { batches: number; flow: Transition[] };
 
 export type ScreenRender = { batches: number; tree: PhoenixNode | null };
 
-export type ScreenOptions = { through: number; theme: string; emoji: string };
+export type MirrorView = {
+	me: CloudProfile | null;
+	revision: number;
+	channel: string;
+	sent: { id: string; channel: string; content: string; reply: string | null }[];
+	drafting: boolean;
+	replying: string | null;
+	pressed: string | null;
+	now_ms: number;
+	offset_minutes: number;
+};
+
+export type MirrorSummary = {
+	revision: number;
+	opening: string | null;
+	channels: { id: string; writable: boolean }[];
+	texts: Record<string, string>;
+};
+
+export type ScreenOptions = {
+	through: number;
+	theme: string;
+	emoji: string;
+	mirror?: MirrorView;
+};
 
 export type CapturedComponent = {
 	name: string;
@@ -301,11 +328,20 @@ export function phoenixSheet(spec: JsonValue): Promise<PhoenixSheet> {
 }
 
 /**
+ * Reads the styled text of every text node, for the page to measure with its fonts.
+ * @param tree The node tree.
+ * @returns Each label, by child-index path.
+ */
+export function phoenixLabels(tree: PhoenixNode): Promise<Record<string, DrawLabel>> {
+	return tool<Record<string, DrawLabel>>('phoenix_labels', JSON.stringify(tree));
+}
+
+/**
  * Lays a node tree out with Yoga, the flexbox engine Phoenix uses, inside the preview engine.
  * @param tree The node tree.
  * @param width The width it gets.
  * @param height The height it gets, or undefined to fit its content.
- * @param texts Each text node's line widths and line height, by child-index path.
+ * @param texts Each text node's measured pieces and line height, by child-index path.
  * @returns Each node's frame relative to its parent, by child-index path.
  */
 export function phoenixLayout(
@@ -317,11 +353,12 @@ export function phoenixLayout(
 	return tool<PhoenixFrames>('phoenix_layout', JSON.stringify({ tree, width, height, texts }));
 }
 
-export type DrawScrolls = Record<string, [x: number, y: number]>;
-
 export type DrawScroller = {
 	path: string;
+	parent: number | null;
+	order: number;
 	viewport: PhoenixFrame;
+	clip: DrawClip | null;
 	offset: [x: number, y: number];
 	max: [x: number, y: number];
 };
@@ -329,21 +366,51 @@ export type DrawScroller = {
 export type DrawTarget = {
 	path: string;
 	id: string | null;
+	scroller: number | null;
+	order: number;
 	frame: PhoenixFrame;
-	bounds: PhoenixFrame;
 	input: boolean;
 	media: boolean;
+	scrim: boolean;
+	sheet: DrawSheet | null;
 };
 
+export type DrawSheet = { frame: PhoenixFrame; radii: number[]; dim: number[] | null };
+
 export type Drawing = { shapes: DrawShape[]; scrollers: DrawScroller[]; targets: DrawTarget[] };
+
+export type DrawRunImage = { uri: string; size: number | null; tint: number[] | null };
 
 export type DrawRun = {
 	text: string;
 	color: number[] | null;
-	bold: boolean;
+	weight: number | null;
+	scale: number;
+	italic: boolean;
+	underline: boolean;
+	strike: boolean;
 	monospace: boolean;
 	background: number[] | null;
+	chip: { height: number | null; radius: number } | null;
+	advance: number | null;
+	emoji: { size: number; width: number } | null;
+	image: DrawRunImage | null;
 };
+
+export type DrawCorners = [
+	topLeft: number,
+	topRight: number,
+	bottomRight: number,
+	bottomLeft: number,
+];
+
+export type DrawClip = {
+	frame: PhoenixFrame;
+	radii: DrawCorners;
+	hole: { frame: PhoenixFrame; radius: number } | null;
+};
+
+export type DrawGradient = { angle: number; stops: { at: number; color: number[] }[] };
 
 export type DrawLabel = {
 	text: string;
@@ -352,35 +419,41 @@ export type DrawLabel = {
 	size: number;
 	weight: number;
 	line_height: number | null;
+	max_lines: number | null;
+	indent: number;
 	align: string;
 };
 
 export type DrawShape = {
 	frame: PhoenixFrame;
+	rotation: number;
 	fill: number[];
-	radius: number;
+	radii: DrawCorners;
 	border: number;
+	border_sides: [left: boolean, top: boolean, right: boolean, bottom: boolean];
 	border_color: number[];
+	blur: number;
 	label: DrawLabel | null;
 	image: string | null;
+	fit: 'cover' | 'contain' | 'stretch';
+	opacity: number;
 	tint: number[] | null;
-	gradient: { angle: number; from: number[]; to: number[] } | null;
-	clip: PhoenixFrame | null;
+	gradient: DrawGradient | null;
+	clip: DrawClip | null;
+	scroller: number | null;
+	field: string | null;
+	hole: boolean;
 };
 
 /**
- * Turns a laid-out node tree into the boxes and labels a GPU paints, at absolute positions.
+ * Turns a laid-out node tree into the boxes and labels a GPU paints.
+ * What a scroller holds is placed in its own content space, so scrolling needs no new drawing.
  * @param tree The node tree.
  * @param frames Its frames from phoenixLayout.
- * @param scrolls Saved offsets by scroller path; others rest at their start, or their end with stickToEnd.
- * @returns The shapes in paint order and each scroller's viewport and range.
+ * @returns The shapes in paint order and each scroller's viewport, resting offset and range.
  */
-export function phoenixDraw(
-	tree: PhoenixNode,
-	frames: PhoenixFrames,
-	scrolls: DrawScrolls = {},
-): Promise<Drawing> {
-	return tool<Drawing>('phoenix_draw', JSON.stringify({ tree, frames, scrolls }));
+export function phoenixDraw(tree: PhoenixNode, frames: PhoenixFrames): Promise<Drawing> {
+	return tool<Drawing>('phoenix_draw', JSON.stringify({ tree, frames }));
 }
 
 function base64(bytes: Uint8Array): string {
@@ -474,7 +547,7 @@ export function forgetScreen(name: string, url: string) {
 	}
 
 	screens.delete(name);
-	seeded.delete(name);
+	seeded.clear();
 	screenUrls.set(name, url);
 
 	for (const slot of pool) {
@@ -506,20 +579,25 @@ export function capturedScreen(name: string): Promise<CapturedScreen> {
 /**
  * Seeds core's Discord stores from a captured screen, so plugins read real users and messages.
  * @param name The capture's name.
+ * @param mirrored The batch the screen is drawn through and the server it shows, when it shows one.
  * @returns What was seeded.
  */
-export function seedDiscord(name: string): Promise<DiscordSeed> {
-	const done = seeded.get(name);
+export function seedDiscord(
+	name: string,
+	mirrored?: { through: number; mirror: MirrorView },
+): Promise<DiscordSeed> {
+	const seed = JSON.stringify({ name, ...mirrored });
+	const done = seeded.get(seed);
 
 	if (done) {
 		return done;
 	}
 
-	const seeding = tool<DiscordSeed>('discord_seed', JSON.stringify({ name }));
+	const seeding = tool<DiscordSeed>('discord_seed', seed);
 
-	seeding.catch(() => seeded.delete(name));
+	seeding.catch(() => seeded.delete(seed));
 	seeded.clear();
-	seeded.set(name, seeding);
+	seeded.set(seed, seeding);
 
 	return seeding;
 }
@@ -532,9 +610,21 @@ export function seedDiscord(name: string): Promise<DiscordSeed> {
  */
 export function screenRender(
 	name: string,
-	{ through, theme, emoji }: ScreenOptions,
+	{ through, theme, emoji, mirror }: ScreenOptions,
 ): Promise<ScreenRender> {
-	return tool<ScreenRender>('screen_render', JSON.stringify({ name, through, theme, emoji }));
+	return tool<ScreenRender>(
+		'screen_render',
+		JSON.stringify({ name, through, theme, emoji, mirror }),
+	);
+}
+
+/**
+ * Gives the engine a snapshot of the server its screens show instead of their captured one.
+ * @param snapshot The snapshot as the astral service serves it.
+ * @returns The channels with messages and the one to open first.
+ */
+export function loadMirror(snapshot: string): Promise<MirrorSummary> {
+	return tool<MirrorSummary>('mirror_load', snapshot);
 }
 
 /**

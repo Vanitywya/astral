@@ -16,6 +16,9 @@ export type Span = {
 
 type Add = (name: string, value: string | undefined) => void;
 
+const EMOJI = 'emoji://';
+const GLYPH_SIDE = 128;
+const GLYPH_SHARE = 0.84;
 const RESOURCE = /^res:\/\//;
 const CENTERED = /(^|\|)center/;
 
@@ -92,6 +95,16 @@ export function isPicture(node: PhoenixNode): boolean {
 	return node.kind === 'image' || node.kind === 'player';
 }
 
+function glyphSource(code: string): string {
+	const glyph = String.fromCodePoint(
+		...code.split('-').map((point) => Number.parseInt(point, 16)),
+	);
+	const side = GLYPH_SIDE;
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}"><text x="50%" y="50%" dy="0.36em" text-anchor="middle" font-size="${side * GLYPH_SHARE}">${glyph}</text></svg>`;
+
+	return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
 /**
  * Finds what a picture node shows.
  * @param node The node.
@@ -111,6 +124,10 @@ export function pictureSource(node: PhoenixNode): string {
 			discordAsset(source, node.kind === 'lottie' ? 'lottie' : 'svg') ??
 			''
 		);
+	}
+
+	if (source.startsWith(EMOJI)) {
+		return glyphSource(source.slice(EMOJI.length));
 	}
 
 	return /^(https?:|data:|blob:|\/)/.test(source) ? source : '';
@@ -224,7 +241,7 @@ function border(props: JsonObject, add: Add) {
 		return;
 	}
 
-	const [left, top, right, bottom] = edges(props.borderSides);
+	const [top, right, bottom, left] = edges(props.borderSides);
 
 	if (left) {
 		add('border-left', line);
@@ -260,20 +277,32 @@ function selfAlignment(props: JsonObject, add: Add) {
 	);
 }
 
+function gradientColor(value: JsonValue): string {
+	if (typeof value !== 'number') {
+		return String(value);
+	}
+
+	const [alpha, red, green, blue] = [24, 16, 8, 0].map((shift) => (value >>> shift) & 0xff);
+
+	return `rgb(${red} ${green} ${blue} / ${(alpha ?? 0) / 0xff})`;
+}
+
 function gradientOf(props: JsonObject): string | undefined {
 	const gradient = props.backgroundGradient;
 
-	if (!gradient || typeof gradient !== 'object' || Array.isArray(gradient)) {
+	if (!gradient || typeof gradient !== 'object') {
 		return undefined;
 	}
 
-	const colors = Array.isArray(gradient.colors) ? gradient.colors.map(String) : [];
+	const details = Array.isArray(gradient) ? { colors: gradient } : gradient;
+	const colors = Array.isArray(details.colors) ? details.colors.map(gradientColor) : [];
+	const across = props.backgroundGradientAxis === 'horizontal';
 
 	if (colors.length < 2) {
 		return undefined;
 	}
 
-	return `linear-gradient(${(numberOf(gradient.angle) ?? 0) + 90}deg, ${colors.join(', ')})`;
+	return `linear-gradient(${numberOf(details.angle) ?? (across ? 90 : 180)}deg, ${colors.join(', ')})`;
 }
 
 function layout(node: PhoenixNode, add: Add) {
@@ -326,6 +355,10 @@ function sizing(props: JsonObject, add: Add) {
 	}
 }
 
+function isAnimatedDimmer(props: JsonObject): boolean {
+	return props.worklet !== undefined && props.absolute === true && props.pointerEvents === 'none';
+}
+
 function paint(node: PhoenixNode, add: Add) {
 	const props = node.props;
 	const radius = numberOf(props.radius);
@@ -337,11 +370,11 @@ function paint(node: PhoenixNode, add: Add) {
 		);
 	}
 
-	if (props.worklet === undefined) {
-		add('background', textOf(props.background) ?? textOf(props.bg));
+	if (!isAnimatedDimmer(props)) {
+		add('background-color', textOf(props.background) ?? textOf(props.bg));
 	}
 
-	add('background', gradientOf(props));
+	add('background-image', gradientOf(props));
 	add('border-radius', radius === undefined ? undefined : `${Math.min(radius, 9999)}px`);
 	corners(props, add);
 	border(props, add);
@@ -470,4 +503,24 @@ export function styleOf(node: PhoenixNode): string {
 	}
 
 	return rules.join(';');
+}
+
+/**
+ * Finds a node by the path Yoga's frames name it by.
+ * @param tree The root node.
+ * @param path The path, empty for the root.
+ * @returns The node, if the tree has it.
+ */
+export function nodeAt(tree: PhoenixNode, path: string): PhoenixNode | undefined {
+	if (!path) {
+		return tree;
+	}
+
+	let node: PhoenixNode | undefined = tree;
+
+	for (const step of path.split('.')) {
+		node = node && visibleChildren(node)[Number(step)];
+	}
+
+	return node;
 }

@@ -1,5 +1,5 @@
 channel = "stable"
-versionCode = 357017
+versionCode = 358015
 apks = ["base.apk"]
 phoenix = true
 supported = true

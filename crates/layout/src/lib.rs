@@ -1,6 +1,7 @@
 pub mod draw;
 mod gravity;
 mod presentation;
+pub mod space;
 mod yoga;
 
 use std::collections::{BTreeMap, HashMap};
@@ -22,9 +23,22 @@ enum Parent {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Text {
-    pub widths: Vec<f32>,
+    pub pieces: Vec<Piece>,
     pub line: f32,
+    #[serde(default)]
+    pub indent: f32,
 }
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum PieceKind {
+    Word,
+    Space,
+    Break,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Piece(pub PieceKind, pub f32, pub f32);
 
 #[derive(Debug, Deserialize)]
 pub struct Tree {
@@ -45,6 +59,9 @@ pub struct Request {
     pub scale: Option<f32>,
 }
 
+const FIT_SLACK: f32 = 0.5;
+const UNDERLINE_HEIGHT: f32 = 2.0;
+
 struct Measured {
     text: Text,
     max_lines: Option<usize>,
@@ -63,6 +80,7 @@ struct Builder<'a> {
     measured: Vec<std::pin::Pin<Box<Measured>>>,
     placed: Vec<Placed>,
     paging: Vec<(Node, Vec<Node>)>,
+    underlines: Vec<(String, String)>,
 }
 
 fn number(props: &Map<String, Value>, name: &str) -> Option<f32> {
@@ -74,6 +92,10 @@ fn number(props: &Map<String, Value>, name: &str) -> Option<f32> {
 
 fn text<'a>(props: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     props.get(name).and_then(Value::as_str)
+}
+
+fn percent(props: &Map<String, Value>, name: &str) -> Option<f32> {
+    text(props, name)?.strip_suffix('%')?.parse().ok()
 }
 
 fn edges(value: Option<&Value>) -> Option<[f32; 4]> {
@@ -117,7 +139,11 @@ fn visible_children(tree: &Tree) -> &[Tree] {
     let last = tree.children.len() - 1;
     let index =
         number(&tree.props, "index").map_or(last, |index| (index.max(0.0) as usize).min(last));
-    &tree.children[index..=index]
+    let covers_sheet = index > 0
+        && presentation::is_page_sheet(&tree.children[index])
+        && presentation::is_page_sheet(&tree.children[index - 1]);
+    let first = if covers_sheet { index - 1 } else { index };
+    &tree.children[first..=index]
 }
 
 fn justify(value: Option<&str>) -> Option<i32> {
@@ -143,21 +169,69 @@ fn align(value: Option<&str>) -> Option<i32> {
     }
 }
 
-fn lines_for(widths: &[f32], available: f32) -> usize {
-    if widths.is_empty() {
-        return 1;
+struct Wrapped {
+    width: f32,
+    heights: Vec<f32>,
+}
+
+impl Text {
+    fn hard_lines(&self) -> usize {
+        1 + self
+            .pieces
+            .iter()
+            .filter(|piece| piece.0 == PieceKind::Break)
+            .count()
     }
 
-    widths
-        .iter()
-        .map(|width| {
-            if available <= 0.0 || *width <= available {
-                1
-            } else {
-                (width / available).ceil() as usize
+    fn wrapped(&self, available: f32) -> Wrapped {
+        let available = available + FIT_SLACK;
+        let mut heights = vec![self.line];
+        let mut widest: f32 = 0.0;
+        let mut start = self.indent;
+        let mut used = 0.0;
+
+        for &Piece(kind, width, height) in &self.pieces {
+            let overflows = start + used > 0.0 && start + used + width > available;
+
+            match kind {
+                PieceKind::Space if used == 0.0 && heights.len() > 1 => continue,
+                PieceKind::Space => {
+                    used += width;
+                    continue;
+                }
+                PieceKind::Word if !overflows => {}
+                PieceKind::Word | PieceKind::Break => {
+                    heights.push(self.line);
+                    (start, used) = (0.0, 0.0);
+                }
             }
-        })
-        .sum()
+
+            let mut rest = width;
+
+            while kind == PieceKind::Word && start + rest > available && available > 1.0 {
+                rest -= available - start;
+                widest = available;
+                heights.push(self.line);
+                start = 0.0;
+            }
+
+            used += rest;
+            widest = widest.max(start + used);
+
+            if let Some(line) = heights.last_mut() {
+                *line = line.max(height);
+            }
+        }
+
+        if heights.len() == 1 {
+            widest = widest.max(start + used);
+        }
+
+        Wrapped {
+            width: widest.ceil(),
+            heights,
+        }
+    }
 }
 
 extern "C" fn measure(
@@ -168,25 +242,22 @@ extern "C" fn measure(
     height_mode: i32,
 ) -> yoga::Size {
     let measured = unsafe { &*(yoga::YGNodeGetContext(node) as *const Measured) };
-    let natural = measured
+    let wrapped = measured
         .text
-        .widths
-        .iter()
-        .copied()
-        .fold(0.0_f32, f32::max)
-        .ceil();
+        .wrapped(if width_mode == yoga::MEASURE_UNDEFINED {
+            f32::INFINITY
+        } else {
+            width
+        });
+    let soft_wrapped = wrapped.heights.len() > measured.text.hard_lines();
     let width = match width_mode {
-        yoga::MEASURE_UNDEFINED => natural,
+        yoga::MEASURE_UNDEFINED => wrapped.width,
         yoga::MEASURE_EXACTLY => width,
-        _ => natural.min(width),
+        _ if soft_wrapped => width,
+        _ => wrapped.width.min(width),
     };
-    let mut lines = lines_for(&measured.text.widths, width);
-
-    if let Some(max) = measured.max_lines {
-        lines = lines.min(max);
-    }
-
-    let natural_height = lines as f32 * measured.text.line;
+    let shown = measured.max_lines.unwrap_or(usize::MAX);
+    let natural_height = wrapped.heights.iter().take(shown).sum();
     let height = match height_mode {
         yoga::MEASURE_UNDEFINED => natural_height,
         yoga::MEASURE_EXACTLY => height,
@@ -277,7 +348,36 @@ fn container(node: Node, tree: &Tree) {
         if let Some(gap) = number(props, "gap") {
             yoga::YGNodeStyleSetGap(node, yoga::GUTTER_ALL, gap);
         }
+
+        if let Some(gap) = number(props, "gapX") {
+            yoga::YGNodeStyleSetGap(node, yoga::GUTTER_COLUMN, gap);
+        }
+
+        if let Some(gap) = number(props, "gapY") {
+            yoga::YGNodeStyleSetGap(node, yoga::GUTTER_ROW, gap);
+        }
     }
+}
+
+fn shrinks(tree: &Tree) -> bool {
+    tree.props.get("shrink") == Some(&Value::Bool(true))
+}
+
+fn has_shrinking_child(tree: &Tree) -> bool {
+    text(&tree.props, "direction") == Some("row") && visible_children(tree).iter().any(shrinks)
+}
+
+fn border_within(props: &Map<String, Value>, padding: [f32; 4]) -> [f32; 4] {
+    let width = number(props, "borderWidth").unwrap_or(0.0);
+    let sides = draw::border_sides(props);
+
+    std::array::from_fn(|edge| {
+        if sides[edge] {
+            width.clamp(0.0, padding[edge].max(0.0))
+        } else {
+            0.0
+        }
+    })
 }
 
 fn sizing(node: Node, tree: &Tree) {
@@ -288,7 +388,7 @@ fn sizing(node: Node, tree: &Tree) {
     unsafe {
         yoga::YGNodeStyleSetFlexShrink(
             node,
-            if props.get("shrink") == Some(&Value::Bool(true)) {
+            if shrinks(tree) || (props.get("width").is_none() && has_shrinking_child(tree)) {
                 1.0
             } else {
                 0.0
@@ -308,10 +408,20 @@ fn sizing(node: Node, tree: &Tree) {
 
         if let Some(width) = number(props, "minWidth") {
             yoga::YGNodeStyleSetMinWidth(node, width);
+        } else if let Some(share) = percent(props, "minWidth") {
+            yoga::YGNodeStyleSetMinWidthPercent(node, share);
         }
 
         if let Some(height) = number(props, "minHeight") {
             yoga::YGNodeStyleSetMinHeight(node, height);
+        }
+
+        if let Some(width) = number(props, "maxWidth") {
+            yoga::YGNodeStyleSetMaxWidth(node, width);
+        }
+
+        if let Some(height) = number(props, "maxHeight") {
+            yoga::YGNodeStyleSetMaxHeight(node, height);
         }
     }
 
@@ -319,7 +429,11 @@ fn sizing(node: Node, tree: &Tree) {
     set_size(node, props.get("height"), yoga::YGNodeStyleSetHeight);
 
     if let Some(padding) = edges(props.get("padding")) {
-        set_edges(node, padding, yoga::YGNodeStyleSetPadding);
+        let border = border_within(props, padding);
+        let inside = std::array::from_fn(|edge| padding[edge] - border[edge]);
+
+        set_edges(node, border, yoga::YGNodeStyleSetBorder);
+        set_edges(node, inside, yoga::YGNodeStyleSetPadding);
     }
 
     if !absolute && let Some(margin) = edges(props.get("margin")) {
@@ -369,14 +483,6 @@ fn cross_alignment(node: Node, tree: &Tree, parent: Parent) {
     unsafe { yoga::YGNodeStyleSetAlignSelf(node, value) };
 }
 
-fn stretches_in_overlay(tree: &Tree) -> bool {
-    let props = &tree.props;
-    !is_absolute(tree)
-        && !props.contains_key("gravity")
-        && !props.contains_key("height")
-        && number(props, "flex").is_none()
-}
-
 fn overlay_wrapper(config: yoga::Config, tree: &Tree, first: bool) -> Node {
     let wrapper = unsafe { yoga::YGNodeNewWithConfig(config) };
     let gravity = text(&tree.props, "gravity").map(Gravity::parse);
@@ -397,7 +503,7 @@ fn overlay_wrapper(config: yoga::Config, tree: &Tree, first: bool) -> Node {
             yoga::YGNodeStyleSetJustifyContent(wrapper, gravity.vertical_justify());
             yoga::YGNodeStyleSetAlignItems(wrapper, gravity.horizontal());
         } else {
-            yoga::YGNodeStyleSetAlignItems(wrapper, yoga::ALIGN_STRETCH);
+            yoga::YGNodeStyleSetAlignItems(wrapper, yoga::ALIGN_START);
         }
     }
 
@@ -436,6 +542,11 @@ impl Builder<'_> {
             }
         }
 
+        if let Some((underline, tab)) = underlined_tab(tree) {
+            let child = |index: usize| child_path(&path, index);
+            self.underlines.push((child(underline), child(tab)));
+        }
+
         self.placed.push(Placed {
             path,
             node,
@@ -450,8 +561,9 @@ impl Builder<'_> {
             .or_else(|| number(&tree.props, "fontSize").map(|size| size * 1.25))
             .unwrap_or(18.75);
         let text = self.texts.get(path).cloned().unwrap_or(Text {
-            widths: Vec::new(),
+            pieces: Vec::new(),
             line,
+            indent: 0.0,
         });
         let max_lines = number(&tree.props, "maxLines")
             .filter(|lines| *lines > 0.0)
@@ -475,21 +587,33 @@ impl Builder<'_> {
             .position(|child| !is_absolute(child) && !is_hidden(child));
 
         for (index, child) in children.iter().enumerate() {
-            let child_path = if path.is_empty() {
-                index.to_string()
-            } else {
-                format!("{path}.{index}")
-            };
+            let child_path = child_path(path, index);
 
-            if is_overlay(tree) {
-                let wrapper = overlay_wrapper(self.config, child, in_flow == Some(index));
+            let covered = index > 0 && presentation::is_page_sheet(&children[index - 1]);
+
+            if is_overlay(tree) || presentation::sheet_top(child).is_some() {
+                let in_flow = is_overlay(tree) && in_flow == Some(index);
+                let wrapper = overlay_wrapper(self.config, child, in_flow);
                 let built = self.build(child, child_path, Parent::Column, Some(wrapper));
 
                 if let Some(top) = presentation::sheet_top(child) {
+                    let top = if covered {
+                        top + presentation::COVERING_SHEET_DROP
+                    } else {
+                        top
+                    };
                     presentation::present_in(wrapper, built, child, top);
-                } else if stretches_in_overlay(child) {
-                    unsafe { yoga::YGNodeStyleSetFlexGrow(built, 1.0) };
+
+                    if !is_overlay(tree) {
+                        presentation::rest_at_detent(wrapper, built, child, &children_of(built));
+                    }
+                } else if tree.kind == "navigator" {
+                    unsafe {
+                        yoga::YGNodeStyleSetAlignSelf(built, yoga::ALIGN_STRETCH);
+                        yoga::YGNodeStyleSetFlexGrow(built, 1.0);
+                    }
                 }
+
                 unsafe {
                     yoga::YGNodeInsertChild(wrapper, built, 0);
                     yoga::YGNodeInsertChild(node, wrapper, index);
@@ -506,14 +630,38 @@ impl Builder<'_> {
                     Some(node),
                 );
 
-                if let Some(top) = presentation::sheet_top(child) {
-                    presentation::present_in_flow(built, top);
-                }
-
                 unsafe { yoga::YGNodeInsertChild(node, built, index) };
+
+                if index == 0 && tree.kind == "list" && tree.props.contains_key("endAt") {
+                    unsafe { yoga::YGNodeStyleSetMarginAuto(built, yoga::EDGE_TOP) };
+                }
             }
         }
     }
+}
+
+fn child_path(path: &str, index: usize) -> String {
+    if path.is_empty() {
+        index.to_string()
+    } else {
+        format!("{path}.{index}")
+    }
+}
+
+fn underlined_tab(tree: &Tree) -> Option<(usize, usize)> {
+    let children = visible_children(tree);
+    let tab = children.iter().position(|child| {
+        text(&child.props, "role") == Some("tab")
+            && child.props.get("accessibilitySelected") == Some(&Value::Bool(true))
+    })?;
+    let underline = children.iter().position(|child| {
+        is_absolute(child)
+            && child.children.is_empty()
+            && child.props.get("width").is_none()
+            && number(&child.props, "height") == Some(UNDERLINE_HEIGHT)
+    })?;
+
+    Some((underline, tab))
 }
 
 fn children_of(node: Node) -> Vec<Node> {
@@ -574,6 +722,7 @@ pub fn layout(request: &Request) -> BTreeMap<String, Frame> {
         measured: Vec::new(),
         placed: Vec::new(),
         paging: Vec::new(),
+        underlines: Vec::new(),
     };
     let root = screen(config, request);
     let tree = builder.build(&request.tree, String::new(), Parent::Column, Some(root));
@@ -601,11 +750,19 @@ pub fn layout(request: &Request) -> BTreeMap<String, Frame> {
 
         unsafe { yoga::YGNodeCalculateLayout(root, request.width, height, yoga::DIRECTION_LTR) };
     }
-    let frames = builder
+    let mut frames: BTreeMap<String, Frame> = builder
         .placed
         .iter()
         .map(|placed| (placed.path.clone(), frame_of(placed)))
         .collect();
+
+    for (underline, tab) in &builder.underlines {
+        let [x, _, width, _] = frames[tab];
+
+        if let Some(frame) = frames.get_mut(underline) {
+            (frame[0], frame[2]) = (x, width);
+        }
+    }
 
     unsafe {
         yoga::YGNodeFreeRecursive(root);

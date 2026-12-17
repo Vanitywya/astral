@@ -156,12 +156,34 @@
 	touch-action: none;
 }
 
+.phoenix-gpu-screen > canvas {
+	position: relative;
+}
+
+.phoenix-gpu-videos {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+}
+
+.phoenix-gpu-video {
+	position: absolute;
+	left: 0;
+	top: 0;
+	object-fit: cover;
+	background: #111214;
+}
+
 .phoenix-gpu-target {
 	position: absolute;
 	margin: 0;
 	padding: 0 8px;
 	background: transparent;
 	color: inherit;
+}
+
+input.phoenix-gpu-target:not([data-editing]) {
+	opacity: 0;
 }
 
 .phoenix-gpu-media {

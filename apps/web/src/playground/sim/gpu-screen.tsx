@@ -1,51 +1,70 @@
 import type { JSX } from '@solidjs/web';
-import { For, Show, createEffect, createSignal } from 'solid-js';
+import { Show, createEffect, createSignal, flush, onCleanup } from 'solid-js';
 
 import {
 	phoenixDraw,
 	type DrawScroller,
-	type DrawScrolls,
-	type DrawTarget,
+	type Drawing,
+	type PhoenixFrame,
 	type PhoenixFrames,
 	type PhoenixNode,
 } from '~/playground/engine/preview';
 
-import { scrollerAt } from './canvas-scroll';
+import type { Offset } from './gpu-layers';
 import { createGpuPainter, type GpuPainter } from './gpu-painter';
 import { GpuTargets } from './gpu-targets';
+import { GpuVideos } from './gpu-videos';
+import { createWheelGlide } from './wheel-glide';
 
 type GpuScreenProps = {
+	scene: string | undefined;
 	tree: PhoenixNode;
 	frames: PhoenixFrames;
 	fallback: JSX.Element;
+	painted?: (scene: string | undefined) => void;
+	resting?: boolean;
 };
 
-const SCROLL_EPSILON = 0.5;
+type Drawn = {
+	scene: string | undefined;
+	tree: PhoenixNode;
+	drawing: Drawing;
+	width: number;
+	height: number;
+};
 
-function proxyStyle([x, y, width, height]: DrawScroller['viewport']): string {
-	return `left:${x}px;top:${y}px;width:${width}px;height:${height}px`;
+const SCROLL_EPSILON = 1;
+
+function close(left: Offset, right: Offset): boolean {
+	return (
+		Math.abs(left[0] - right[0]) <= SCROLL_EPSILON &&
+		Math.abs(left[1] - right[1]) <= SCROLL_EPSILON
+	);
 }
 
-function spacerStyle(scroller: DrawScroller): string {
-	const [, , width, height] = scroller.viewport;
-
-	return `width:${width + scroller.max[0]}px;height:${height + scroller.max[1]}px`;
+function extentOf([x, y, width, height]: PhoenixFrame) {
+	return { width: x + width, height: y + height };
 }
 
-function settle(element: HTMLElement, [left, top]: DrawScroller['offset']) {
-	if (Math.abs(element.scrollLeft - left) > SCROLL_EPSILON) {
-		element.scrollLeft = left;
-	}
+function withoutFields(drawing: Drawing, edited: ReadonlySet<string>): Drawing {
+	const shapes = drawing.shapes.filter(({ field }) => field === null || !edited.has(field));
 
-	if (Math.abs(element.scrollTop - top) > SCROLL_EPSILON) {
-		element.scrollTop = top;
-	}
+	return { ...drawing, shapes };
+}
+
+function canMove(element: Element, [left, top]: Offset, deltaX: number, deltaY: number): boolean {
+	return (
+		(deltaX < 0 && left > 0) ||
+		(deltaX > 0 && left < element.scrollWidth - element.clientWidth - 0.5) ||
+		(deltaY < 0 && top > 0) ||
+		(deltaY > 0 && top < element.scrollHeight - element.clientHeight - 0.5)
+	);
 }
 
 /**
- * Draws a laid-out node tree with WebGPU from core's draw list, falling back to the DOM when the GPU is unavailable.
- * Each scroller gets an invisible, really scrollable proxy element, so wheel input and code that scrolls DOM
- * elements (real screens' drag and fling) move the drawn content too.
+ * Draws a laid-out node tree with WebGPU from core's drawing, falling back to the DOM when the GPU is unavailable.
+ * Each scroller gets an invisible, really scrollable element, so wheel input and code that scrolls DOM
+ * elements (real screens' drag and fling) move the drawn content too, in the same frame.
  * @param props The tree, its frames and what to show without a GPU.
  * @returns The canvas, or the fallback.
  */
@@ -53,12 +72,20 @@ export function GpuScreen(props: GpuScreenProps) {
 	const [canvas, setCanvas] = createSignal<HTMLCanvasElement>();
 	const [painter, setPainter] = createSignal<GpuPainter>();
 	const [failed, setFailed] = createSignal(false);
-	const [scrolls, setScrolls] = createSignal<DrawScrolls>({});
-	const [scrollers, setScrollers] = createSignal<DrawScroller[]>([]);
-	const [targets, setTargets] = createSignal<DrawTarget[]>([]);
-	const [drawnTree, setDrawnTree] = createSignal<PhoenixNode>();
-	const proxies = new Map<string, HTMLElement>();
+	const [drawn, setDrawn] = createSignal<Drawn>();
+	const [editing, setEditing] = createSignal<ReadonlySet<string>>(new Set<string>());
+	const [offsets, setOffsets] = createSignal<Offset[]>([]);
+	const elements = new Map<string, HTMLElement>();
+	const moved = new Map<string, Offset>();
+	const wheel = createWheelGlide();
+	let disposed = false;
 	let latest = 0;
+
+	onCleanup(() => {
+		disposed = true;
+		wheel.stop();
+		painter()?.destroy();
+	});
 
 	createEffect(canvas, (element) => {
 		if (!element || painter()) {
@@ -66,113 +93,183 @@ export function GpuScreen(props: GpuScreenProps) {
 		}
 
 		createGpuPainter(element)
-			.then((created) => (created ? setPainter(() => created) : setFailed(true)))
+			.then((created) => {
+				if (disposed) {
+					created?.destroy();
+				} else if (created) {
+					setPainter(() => created);
+				} else {
+					setFailed(true);
+				}
+			})
 			.catch(() => setFailed(true));
 	});
 
 	createEffect(
-		() => [painter(), props.tree, props.frames, scrolls()] as const,
-		([gpu, tree, frames, offsets]) => {
+		() => [props.scene, props.tree, props.frames] as const,
+		([scene, tree, frames]) => {
 			const screen = frames[''];
 
-			if (!gpu || !screen) {
+			if (!screen) {
 				return;
 			}
 
 			const request = ++latest;
 
-			phoenixDraw(tree, frames, offsets)
+			phoenixDraw(tree, frames)
 				.then((drawing) => {
-					if (request !== latest) {
+					if (request !== latest || disposed) {
 						return;
 					}
 
-					setScrollers(drawing.scrollers);
-					setDrawnTree(tree);
-					setTargets(drawing.targets);
-					gpu.paint(drawing.shapes, screen[2], screen[3]);
-
-					for (const scroller of drawing.scrollers) {
-						const proxy = proxies.get(scroller.path);
-
-						if (proxy) {
-							settle(proxy, scroller.offset);
-						}
+					if (drawn()?.scene !== scene) {
+						moved.clear();
+						setEditing(new Set<string>());
 					}
+
+					setDrawn({ scene, tree, drawing, ...extentOf(screen) });
+					flush();
 				})
 				.catch(() => setFailed(true));
 		},
 	);
 
-	function recordScroll(path: string, element: HTMLElement) {
-		const [left, top] = scrolls()[path] ?? [Number.NaN, Number.NaN];
+	createEffect(
+		() => [painter(), drawn(), editing()] as const,
+		([gpu, shown, edited]) => {
+			if (!gpu || !shown) {
+				return;
+			}
 
-		if (
-			Math.abs(left - element.scrollLeft) <= SCROLL_EPSILON &&
-			Math.abs(top - element.scrollTop) <= SCROLL_EPSILON
-		) {
-			return;
-		}
+			const { scrollers } = shown.drawing;
 
-		setScrolls((current) => ({ ...current, [path]: [element.scrollLeft, element.scrollTop] }));
+			scrollers.forEach(settle);
+
+			const resting = scrollers.map(offsetOf);
+
+			gpu.load(withoutFields(shown.drawing, edited), shown.width, shown.height, resting);
+			setOffsets(resting);
+			props.painted?.(shown.scene);
+		},
+	);
+
+	createEffect(
+		() => [painter(), props.resting === true] as const,
+		([gpu, resting]) => gpu?.rest(resting),
+	);
+
+	function edit(path: string, active: boolean) {
+		setEditing((current) => {
+			const next = new Set(current);
+
+			if (active) {
+				next.add(path);
+			} else {
+				next.delete(path);
+			}
+
+			return next;
+		});
 	}
 
-	function onWheel(event: WheelEvent) {
-		const element = canvas();
-		const bounds = element?.getBoundingClientRect();
+	function settle(scroller: DrawScroller) {
+		const element = elements.get(scroller.path);
 
-		if (!element || !bounds?.width) {
+		if (element) {
+			const [left, top] = moved.get(scroller.path) ?? scroller.offset;
+
+			element.scrollLeft = left;
+			element.scrollTop = top;
+		}
+	}
+
+	function offsetOf(scroller: DrawScroller): Offset {
+		const element = elements.get(scroller.path);
+
+		return element ? [element.scrollLeft, element.scrollTop] : scroller.offset;
+	}
+
+	function scrolled() {
+		const scrollers = drawn()?.drawing.scrollers ?? [];
+		const current = scrollers.map(offsetOf);
+
+		scrollers.forEach((scroller, index) => {
+			const offset = current[index]!;
+
+			if (close(offset, scroller.offset)) {
+				moved.delete(scroller.path);
+			} else {
+				moved.set(scroller.path, offset);
+			}
+		});
+		painter()?.scroll(current);
+		setOffsets(current);
+	}
+
+	function onWheel(event: WheelEvent & { currentTarget: HTMLElement }) {
+		const root = event.currentTarget;
+		const bounds = root.getBoundingClientRect();
+
+		if (!bounds.width) {
 			return;
 		}
 
-		const points = element.offsetWidth / bounds.width;
+		const points = root.offsetWidth / bounds.width;
 		const moveX = event.deltaX * points;
 		const moveY = event.deltaY * points;
-		const scroller = scrollerAt(
-			scrollers(),
-			(event.clientX - bounds.left) * points,
-			(event.clientY - bounds.top) * points,
-			moveX,
-			moveY,
-		);
-		const proxy = scroller && proxies.get(scroller.path);
+		const element = document
+			.elementsFromPoint(event.clientX, event.clientY)
+			.find(
+				(hit) =>
+					root.contains(hit) &&
+					hit.classList.contains('phoenix-gpu-scroller') &&
+					canMove(hit, wheel.headingOf(hit), moveX, moveY),
+			);
 
-		if (!proxy) {
-			return;
+		if (element) {
+			event.preventDefault();
+			wheel.push(element, moveX, moveY);
 		}
-
-		event.preventDefault();
-		proxy.scrollLeft += moveX;
-		proxy.scrollTop += moveY;
 	}
 
 	const size = () => {
 		const screen = props.frames[''];
 
-		return screen ? `width:${screen[2]}px;height:${screen[3]}px` : '';
+		if (!screen) {
+			return '';
+		}
+
+		const { width, height } = extentOf(screen);
+
+		return `width:${width}px;height:${height}px`;
 	};
 
 	return (
 		<Show when={!failed()} fallback={props.fallback}>
 			<div class='phoenix-gpu-screen' style={size()} onWheel={onWheel}>
-				<canvas class='phoenix-gpu' ref={setCanvas} style={`${size()};display:block`} />
-				<For each={scrollers()} keyed={(scroller) => scroller.path}>
-					{(scroller) => (
-						<div
-							class='phoenix-gpu-scroller'
-							style={proxyStyle(scroller().viewport)}
-							ref={(element) => {
-								proxies.set(scroller().path, element);
-								requestAnimationFrame(() => settle(element, scroller().offset));
-							}}
-							onScroll={(event) => recordScroll(scroller().path, event.currentTarget)}
-						>
-							<div style={spacerStyle(scroller())} />
-						</div>
+				<Show when={drawn()}>
+					{(shown) => (
+						<GpuVideos
+							tree={shown().tree}
+							drawing={shown().drawing}
+							offsets={offsets()}
+							resting={props.resting === true}
+						/>
 					)}
-				</For>
-				<Show when={drawnTree()}>
-					{(tree) => <GpuTargets tree={tree()} targets={targets()} />}
+				</Show>
+				<canvas class='phoenix-gpu' ref={setCanvas} style={`${size()};display:block`} />
+				<Show when={drawn()}>
+					{(shown) => (
+						<GpuTargets
+							scene={shown().scene}
+							tree={shown().tree}
+							drawing={shown().drawing}
+							scroller={null}
+							mounted={(path, element) => elements.set(path, element)}
+							scrolled={scrolled}
+							edit={edit}
+						/>
+					)}
 				</Show>
 			</div>
 		</Show>
